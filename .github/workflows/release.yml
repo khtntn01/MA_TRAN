@@ -1,0 +1,124 @@
+name: Build & Publish Windows Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build frontend and server bundle
+        run: npm run build
+
+      - name: Read version and build update zip + Windows installer
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $verObj = Get-Content 'public\version.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+          $ver = $verObj.version
+          if (-not $ver) { $ver = '1.2.0' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -match '^v(.+)$') {
+            $ver = $Matches[1]
+          }
+
+          New-Item -ItemType Directory -Force -Path 'phien-ban-may-tinh\bo-cai-dat' | Out-Null
+
+          # 1. Build lightweight update .zip (~6-7 MB)
+          $updStage = 'phien-ban-may-tinh\_upd_stage'
+          if (Test-Path $updStage) { Remove-Item $updStage -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $updStage | Out-Null
+          Get-ChildItem 'dist' -Force | Where-Object { $_.Name -ne 'server.cjs.map' } | Copy-Item -Destination $updStage -Recurse -Force
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $updZip = (Resolve-Path 'phien-ban-may-tinh\bo-cai-dat').Path + "\PhanMemTaoMaTran-Update-v$ver.zip"
+          [System.IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $updStage).Path, $updZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+          Remove-Item $updStage -Recurse -Force
+
+          # 2. Build full standalone Windows Setup .exe
+          $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          $fx = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
+          & $csc /nologo /target:winexe /win32icon:'phien-ban-may-tinh\app.ico' /out:'phien-ban-may-tinh\PhanMemTaoMaTran.exe' /r:System.Windows.Forms.dll /r:System.Drawing.dll 'phien-ban-may-tinh\Launcher.cs'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $csc /nologo /target:winexe /win32icon:'phien-ban-may-tinh\app.ico' /out:'phien-ban-may-tinh\Uninstall.exe' /r:System.Windows.Forms.dll /r:System.Drawing.dll 'phien-ban-may-tinh\Uninstall.cs'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $stage = 'phien-ban-may-tinh\installer-stage'
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path "$stage\app" | Out-Null
+          Get-ChildItem 'dist' -Force | Where-Object { $_.Name -notin @('server.cjs','server.cjs.map') } | Copy-Item -Destination "$stage\app" -Recurse -Force
+          Copy-Item 'dist\server.cjs' "$stage\server.cjs" -Force
+          Copy-Item 'phien-ban-may-tinh\PhanMemTaoMaTran.exe' $stage -Force
+          Copy-Item 'phien-ban-may-tinh\Uninstall.exe' $stage -Force
+          Copy-Item 'phien-ban-may-tinh\app.ico' $stage -Force
+          Copy-Item 'phien-ban-may-tinh\HUONG_DAN_SU_DUNG.txt' $stage -Force
+
+          $nodeExe = (Get-Command node).Source
+          New-Item -ItemType Directory -Force -Path "$stage\node" | Out-Null
+          Copy-Item $nodeExe "$stage\node\node.exe" -Force
+
+          @'
+          const fs = require('fs'), p = require('path');
+          const r = process.cwd(), m = p.join(r, 'node_modules'), s = p.join(r, 'phien-ban-may-tinh', 'installer-stage', 'node_modules');
+          const v = new Set();
+          function w(n) {
+            if (v.has(n)) return;
+            const j = p.join(m, n, 'package.json');
+            if (!fs.existsSync(j)) return;
+            v.add(n);
+            const d = JSON.parse(fs.readFileSync(j, 'utf8'));
+            Object.keys({ ...(d.dependencies || {}), ...(d.optionalDependencies || {}) }).forEach(w);
+          }
+          ['@google/genai', 'dotenv', 'express', 'mammoth', 'pdf-parse', 'xlsx'].forEach(w);
+          function cp(a, b) {
+            fs.mkdirSync(b, { recursive: true });
+            for (const e of fs.readdirSync(a, { withFileTypes: true })) {
+              const x = p.join(a, e.name), y = p.join(b, e.name);
+              e.isDirectory() ? cp(x, y) : fs.copyFileSync(x, y);
+            }
+          }
+          v.forEach(n => cp(p.join(m, n), p.join(s, n)));
+          '@ | node
+
+          $payloadZip = (Resolve-Path 'phien-ban-may-tinh').Path + '\payload.zip'
+          if (Test-Path $payloadZip) { Remove-Item $payloadZip -Force }
+          [System.IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $stage).Path, $payloadZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+
+          $setupExe = "phien-ban-may-tinh\bo-cai-dat\CaiDat_PhanMemTaoMaTran_v$ver.exe"
+          & $csc /nologo /target:winexe /win32icon:'phien-ban-may-tinh\app.ico' `
+            /out:$setupExe `
+            /r:System.Windows.Forms.dll /r:System.Drawing.dll `
+            /r:"$fx\System.IO.Compression.dll" /r:"$fx\System.IO.Compression.FileSystem.dll" `
+            /resource:"$payloadZip,PhanMemTaoMaTran.payload.zip" `
+            'phien-ban-may-tinh\Installer.cs'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Remove-Item $stage -Recurse -Force
+          Remove-Item $payloadZip -Force
+          echo "RELEASE_TAG=v$ver" >> $env:GITHUB_ENV
+
+      - name: Upload assets to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: Phiên bản ${{ env.RELEASE_TAG }}
+          generate_release_notes: true
+          files: |
+            phien-ban-may-tinh/bo-cai-dat/PhanMemTaoMaTran-Update-*.zip
+            phien-ban-may-tinh/bo-cai-dat/CaiDat_PhanMemTaoMaTran_*.exe

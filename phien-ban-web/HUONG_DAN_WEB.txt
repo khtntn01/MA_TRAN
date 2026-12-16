@@ -1,0 +1,30 @@
+======================================================================
+HƯỚNG DẪN TRIỂN KHAI & SỬ DỤNG PHIÊN BẢN CHẠY TRÊN WEB
+PHẦN MỀM TẠO MA TRẬN, BẢN ĐẶC TẢ & ĐỀ KIỂM TRA (GDPT 2018)
+======================================================================
+
+Phiên bản Web hỗ trợ 2 hình thức sử dụng linh hoạt:
+
+CÁCH 1: CHẠY MÁY CHỦ WEB FULL-STACK TRỰC TIẾP TRÊN MÁY (KHUYÊN DÙNG)
+- Nhấp đúp vào: phien-ban-web\CHAY_WEB_SERVER.bat
+- Hệ thống TỰ ĐỘNG tìm cổng trống từ cổng 3890 (3890, 3891...) để
+  KHÔNG bị trùng với các phần mềm khác đang chạy ở cổng 3000.
+- Sau khi máy chủ sẵn sàng (/api/health OK), trình duyệt sẽ tự động mở:
+  http://localhost:3890/
+- Hoặc mở Terminal tại thư mục gốc dự án và chạy:
+    npm.cmd run build
+    npm.cmd run start
+- Có thể cấu hình biến môi trường GEMINI_API_KEY trong file .env (tham khảo
+  .env.example) để sử dụng ngay không cần nhập lại API Key.
+
+CÁCH 2: ĐƯA LÊN HOSTING WEB TĨNH (VERCEL / NETLIFY / CLOUDFLARE PAGES / GITHUB PAGES)
+- Thư mục triển khai: phien-ban-web\static\
+  (Đã biên dịch sẵn bản mới nhất gồm index.html và thư mục assets\).
+- Chỉ cần kéo thả thư mục "phien-ban-web\static" lên Netlify Drop,
+  Cloudflare Pages, Vercel hoặc bất kỳ máy chủ web tĩnh (Nginx/Apache/IIS).
+- Hỗ trợ đầy đủ cả 4 menu:
+  1. Tạo Ma trận & Đề kiểm tra Truyền thống (có tùy chọn tải file SGK)
+  2. Tạo Đề Tương Tự từ File Đề Gốc (.docx, .pdf)
+  3. Tạo Ma trận & Bản đặc tả theo CV 7991/BGDĐT (có tùy chọn tải file SGK)
+  4. Tạo Đề từ Ma trận do giáo viên tải lên (giữ nguyên cấu trúc ma trận gốc)
+======================================================================

@@ -1,0 +1,12 @@
+node_modules/
+build/
+dist/
+phien-ban-may-tinh/data/
+phien-ban-may-tinh/bo-cai-dat/
+phien-ban-may-tinh/installer-stage/
+phien-ban-may-tinh/payload.zip
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example

@@ -1,0 +1,2034 @@
+import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
+import mammoth from 'mammoth';
+import { sanitizeExamObject, isAnswerWithDiagram, generateSvgForQuestion } from './vietnameseHelper';
+import {
+  ensureTraditionalLearningObjectives,
+  ensureCV7991LearningObjectives,
+  inferKnowledgeUnitsForTopic,
+  buildStrictCurriculumLockInstruction,
+  buildTextbookReferenceInstruction,
+} from './gdpt2018';
+
+function buildClientContentsWithTextbookPdf(userPrompt: string, textbookData?: any): any {
+  const hasBase64 = Boolean(textbookData?.base64Data);
+  const extractedLen = (textbookData?.extractedText || '').trim().length;
+  if (hasBase64 && extractedLen < 200) {
+    return [
+      {
+        inlineData: {
+          data: textbookData.base64Data,
+          mimeType: textbookData.mimeType || 'application/pdf',
+        },
+      },
+      { text: userPrompt },
+    ];
+  }
+  return userPrompt;
+}
+import {
+  normalizeAndSyncTraditionalMatrix,
+  syncConfiguredTopicsFromMatrixItems,
+  buildQuestionBlueprintFromSpec,
+  enforceExamPaperMatchesBlueprint,
+} from './traditionalCalculations';
+import {
+  parseQuestionsFromOriginalExamText,
+  normalizeAndEnsureSimilarExamQuestions,
+} from './examVariantHelper';
+import {
+  buildMatrixSlotBlueprint,
+  extractImagesFromHtmlAndConvertMarkers,
+} from './matrixDocumentExtractor';
+import {
+  ANALYZE_MATRIX_SYSTEM_PROMPT,
+  ANALYZE_MATRIX_RESPONSE_SCHEMA,
+  buildAnalyzeMatrixContents,
+  normalizeAnalyzedMatrix,
+  buildDynamicUploadedExamSchema,
+  buildGenerateFromUploadedMatrixSystemPrompt,
+  buildGenerateExamFromMatrixContents,
+  finalizeGeneratedMatrixExam,
+} from './uploadedMatrixPrompts';
+import {
+  repairExamDiagramsUsingCaller,
+  searchWikimediaCommonsImages,
+  generateGoogleEducationalImage,
+} from './diagramRepairAndWebImage';
+
+export function safeParseJsonText(rawText: string, fallback: any = {}): any {
+  if (!rawText || typeof rawText !== 'string') return fallback;
+  const trimmed = rawText.trim();
+  if (!trimmed) return fallback;
+
+  try {
+    return JSON.parse(trimmed);
+  } catch (_) {
+    // Strip markdown code fences if present
+    const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fenceMatch && fenceMatch[1]) {
+      try {
+        return JSON.parse(fenceMatch[1].trim());
+      } catch (_) {}
+    }
+
+    // Try extracting outermost JSON object or array
+    const firstBrace = trimmed.indexOf('{');
+    const lastBrace = trimmed.lastIndexOf('}');
+    const firstBracket = trimmed.indexOf('[');
+    const lastBracket = trimmed.lastIndexOf(']');
+
+    if (
+      firstBracket !== -1 &&
+      lastBracket > firstBracket &&
+      (firstBrace === -1 || firstBracket < firstBrace)
+    ) {
+      try {
+        return JSON.parse(trimmed.slice(firstBracket, lastBracket + 1));
+      } catch (_) {}
+    }
+
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      try {
+        return JSON.parse(trimmed.slice(firstBrace, lastBrace + 1));
+      } catch (_) {}
+    }
+  }
+
+  throw new Error('Không thể phân tích cú pháp JSON từ phản hồi của AI.');
+}
+
+function getClientGenAI(apiKey: string): GoogleGenAI {
+  return new GoogleGenAI({ apiKey: apiKey.trim() });
+}
+
+const CLIENT_STRONGEST_GEMINI_MODELS = [
+  'gemini-3.1-pro-preview',
+  'gemini-3.8-flash',
+  'gemini-3.6-flash',
+  'gemini-2.5-flash',
+  'gemini-3.1-flash-lite',
+];
+
+async function callClientGeminiWithFallback(
+  ai: GoogleGenAI,
+  options: {
+    systemInstruction?: string;
+    contents: any;
+    responseMimeType?: string;
+    responseSchema?: any;
+    preferredModel?: string;
+  }
+) {
+  const preferred = options.preferredModel || 'gemini-3.1-pro-preview';
+  const modelsToTry = [preferred, ...CLIENT_STRONGEST_GEMINI_MODELS].filter(
+    (m, i, a) => Boolean(m) && a.indexOf(m) === i
+  );
+
+  let lastError: any = null;
+
+  for (const model of modelsToTry) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const config: any = {};
+        if (options.systemInstruction) config.systemInstruction = options.systemInstruction;
+        if (options.responseMimeType) config.responseMimeType = options.responseMimeType;
+        if (options.responseSchema) config.responseSchema = options.responseSchema;
+        if (model === 'gemini-3.1-pro-preview' || model === 'gemini-3.8-flash') {
+          config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+        }
+
+        const response = await ai.models.generateContent({
+          model,
+          contents: options.contents,
+          config,
+        });
+
+        if (response && response.text) {
+          return response;
+        }
+      } catch (err: any) {
+        lastError = err;
+        const msg = String(err?.message || err);
+        const isTransientServer =
+          msg.includes('503') ||
+          msg.includes('UNAVAILABLE') ||
+          msg.includes('500');
+        if (isTransientServer && attempt < 2) {
+          await new Promise((r) => setTimeout(r, 900));
+          continue;
+        }
+        break;
+      }
+    }
+  }
+
+  throw lastError || new Error('Không thể kết nối tới dịch vụ Gemini AI.');
+}
+
+function cleanObjectivesClient(text: string): string {
+  if (!text) return '';
+  const cleaned = text
+    .replace(/\s*[\(\[]\s*(\d+(\.\d+)+[a-z]?(\s*[,;]\s*\d+(\.\d+)+[a-z]?)*)\s*[\)\]]/gi, '')
+    .replace(/\s*[\(\[]\s*[a-z0-9]+(\.[a-z0-9]+){2,}\s*[\)\]]/gi, '')
+    .replace(/\s*[\(\[]\s*\d+\.\d+.*?\s*[\)\]]/gi, '')
+    .replace(/[-•+*]?\s*Nhận biết,\s*nêu được các kiến thức trọng tâm theo yêu cầu cần đạt\s*:\s*/gi, '- ')
+    .replace(/[-•+*]?\s*Hiểu,\s*giải thích và phân tích được các nội dung theo yêu cầu cần đạt\s*:\s*/gi, '- ')
+    .replace(/[-•+*]?\s*Vận dụng giải bài tập và xử lí tình huống thực tế theo yêu cầu cần đạt\s*:\s*/gi, '- ')
+    .replace(/[-•+*]?\s*Vận dụng cao giải quyết tình huống thực tiễn về\s*:\s*/gi, '- ')
+    .replace(/[-•+*]?\s*Nhận biết,\s*nêu được kiến thức cốt lõi\s*:\s*/gi, '- ');
+  const lines = cleaned
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const resultLines: string[] = [];
+  for (const line of lines) {
+    const subItems = line.split(/(?<=[.;])\s*(?=[-•+*]|\b[A-ZÀ-Ỹ])/);
+    for (let item of subItems) {
+      item = item
+        .trim()
+        .replace(/^[-•+*]\s*/, '')
+        .replace(/^(Nhận biết,\s*nêu được các kiến thức trọng tâm theo yêu cầu cần đạt|Hiểu,\s*giải thích và phân tích được các nội dung theo yêu cầu cần đạt|Vận dụng giải bài tập và xử lí tình huống thực tế theo yêu cầu cần đạt|Vận dụng cao giải quyết tình huống thực tiễn về|Nhận biết,\s*nêu được kiến thức cốt lõi)\s*:\s*/i, '')
+        .trim();
+      if (item) resultLines.push(`- ${item}`);
+    }
+  }
+  return resultLines.join('\n');
+}
+
+export async function executeClientSideGeminiFallback(
+  endpoint: string,
+  body: any,
+  apiKey: string
+): Promise<{ ok: boolean; status: number; data?: any; error?: string }> {
+  try {
+    if (!apiKey || apiKey.trim().length < 5) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Vui lòng nhập mã Gemini API Key hợp lệ trong mục "API Key" trên thanh công cụ.',
+      };
+    }
+
+    const ai = getClientGenAI(apiKey);
+
+    // 1. Verify API key
+    if (endpoint.includes('/api/verify-api-key')) {
+      const response = await callClientGeminiWithFallback(ai, {
+        preferredModel: 'gemini-3.1-pro-preview',
+        contents: 'Ping: trả về duy nhất chữ "PONG".',
+      });
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          success: true,
+          message: 'Kết nối API Key thành công! Mã khóa hoàn toàn hợp lệ và hoạt động tốt.',
+          reply: response.text?.trim() || 'PONG',
+        },
+      };
+    }
+
+    // 1b. Extract Textbook PDF Content (client Gemini fallback)
+    if (endpoint.includes('/api/extract-textbook-content')) {
+      const { fileName, base64Data, fileText, subject, grade, bookSeries } = body || {};
+      let extractedText = typeof fileText === 'string' ? fileText.trim() : '';
+      if (!extractedText && base64Data) {
+        const res = await callClientGeminiWithFallback(ai, {
+          preferredModel: 'gemini-3.1-pro-preview',
+          contents: [
+            {
+              inlineData: {
+                data: base64Data,
+                mimeType: 'application/pdf',
+              },
+            },
+            {
+              text: `Hãy trích xuất nguyên văn các mục, tên bài học, khái niệm cốt lõi, phân loại, tính chất, công thức, ví dụ và Yêu cầu cần đạt có trong tài liệu Sách giáo khoa này (${bookSeries || ''} ${subject || ''} ${grade ? `Lớp ${grade}` : ''}). Giữ nguyên thuật ngữ và phân loại đúng theo sách giáo khoa, trình bày gọn gàng theo từng bài/mục.`,
+            },
+          ],
+        });
+        extractedText = (res.text || '').trim();
+      }
+      if (!extractedText) {
+        return { ok: false, status: 400, error: 'Không thể trích xuất văn bản từ file Sách giáo khoa.' };
+      }
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          success: true,
+          data: {
+            fileName: fileName || 'sgk',
+            extractedText: extractedText.slice(0, 60000),
+            charCount: Math.min(extractedText.length, 60000),
+          },
+        },
+      };
+    }
+
+    // 1c. Fetch Textbook Link (static hosting client fallback)
+    if (endpoint.includes('/api/fetch-textbook-link')) {
+      const { url, title } = body || {};
+      const rawUrl = String(url || '').trim();
+      if (!rawUrl) {
+        return { ok: false, status: 400, error: 'Thiếu đường dẫn URL tài liệu.' };
+      }
+      let hostname = '';
+      try {
+        hostname = new URL(rawUrl).hostname;
+      } catch {
+        return { ok: false, status: 400, error: 'Đường dẫn URL không hợp lệ.' };
+      }
+      try {
+        const resp = await fetch(rawUrl, { method: 'GET' });
+        if (resp.ok && (resp.headers.get('content-type') || '').includes('text')) {
+          const text = (await resp.text())
+            .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+            .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 30000);
+          if (text.length > 50) {
+            return {
+              ok: true,
+              status: 200,
+              data: { success: true, data: { url: rawUrl, title: title || hostname, status: 'fetched', extractedText: text } },
+            };
+          }
+        }
+      } catch (_) {
+        // External sites often block browser CORS requests on static hosting; preserve the attached URL cleanly
+      }
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          success: true,
+          data: {
+            url: rawUrl,
+            title: title || hostname,
+            status: 'saved_only',
+            extractedText: '',
+            warning: 'Trang web ngoài chặn đọc tự động qua trình duyệt (CORS). Link vẫn đã được gắn vào hồ sơ để tham chiếu.',
+          },
+        },
+      };
+    }
+
+    // 2. Generate GDPT 2018 Objectives
+    if (endpoint.includes('/api/generate-gdpt-objectives')) {
+      const { subject, grade, topicName, unitName, coreObjectives, includeAdvanced = false, textbookData } = body || {};
+      const cleanCore = typeof coreObjectives === 'string' ? coreObjectives.trim() : '';
+      const schemaProps: Record<string, any> = {
+        recognition: { type: Type.STRING },
+        comprehension: { type: Type.STRING },
+        application: { type: Type.STRING },
+      };
+      const reqFields = ['recognition', 'comprehension', 'application'];
+      if (includeAdvanced) {
+        schemaProps.advanced = { type: Type.STRING };
+        reqFields.push('advanced');
+      }
+      const textbookNote = buildTextbookReferenceInstruction(textbookData, subject || '', grade || '');
+      const promptText = `Hãy suy nghĩ và viết Yêu cầu cần đạt chuẩn CT GDPT 2018 cho:\n- Môn học: ${subject || 'Khoa học tự nhiên'}\n- Khối lớp: ${grade || '7'}\n- Chủ đề: ${topicName || ''}\n- Đơn vị kiến thức / Bài học: ${unitName || ''}${cleanCore ? `\n- Yêu cầu cần đạt cốt lõi người dùng nhập (giữ nguyên VÀ phát triển thêm theo các mức độ nhận thức phù hợp với đơn vị kiến thức và chủ đề):\n${cleanCore}` : ''}${textbookNote ? `\n\n${textbookNote}` : ''}`;
+      const response = await callClientGeminiWithFallback(ai, {
+        systemInstruction: `Bạn là chuyên gia thẩm định chương trình giáo dục phổ thông Việt Nam (CT GDPT 2018 và CV 7991/BGDĐT-GDTrH). Xây dựng Yêu cầu cần đạt (Bản đặc tả) chính xác cho môn học, khối lớp, đơn vị kiến thức và chủ đề được yêu cầu với các mức độ: recognition (Nhận biết), comprehension (Thông hiểu), application (Vận dụng)${includeAdvanced ? ', advanced (Vận dụng cao)' : ''}. Nếu người dùng có nhập Yêu cầu cần đạt cốt lõi, BẮT BUỘC giữ nguyên các ý cốt lõi đó VÀ dựa vào đó suy nghĩ, phát triển thêm các yêu cầu cần đạt phù hợp với nội dung từng mức độ theo đúng đơn vị kiến thức và chủ đề. Mỗi ý bắt đầu bằng dấu '- '.
+${buildStrictCurriculumLockInstruction(subject || 'Khoa học tự nhiên', grade || '7')}`,
+        contents: buildClientContentsWithTextbookPdf(promptText, textbookData),
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: schemaProps,
+          required: reqFields,
+        },
+      });
+      const parsedData = safeParseJsonText(response.text || '{}', {});
+      return { ok: true, status: 200, data: { success: true, data: parsedData } };
+    }
+
+    // 3. Regenerate Diagram
+    if (endpoint.includes('/api/regenerate-diagram')) {
+      const { userPrompt, questionText = '', subject = '', currentSvg = '' } = body || {};
+      const response = await callClientGeminiWithFallback(ai, {
+        systemInstruction: `Bạn là chuyên gia đồ họa sư phạm kỹ thuật số GDPT 2018. Hãy tạo mã nguồn SVG chuẩn xác (<svg width="420" height="250" viewBox="0 0 420 250" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">...</svg>) theo yêu cầu của giáo viên.`,
+        contents: `Yêu cầu chỉnh sửa hình vẽ: "${userPrompt}"\nNgữ cảnh câu hỏi: "${questionText}"\nMôn học: "${subject}"\n${currentSvg ? `SVG tham khảo:\n${currentSvg.substring(0, 800)}` : ''}`,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            imageSvg: { type: Type.STRING },
+            imageDescription: { type: Type.STRING },
+          },
+          required: ['imageSvg', 'imageDescription'],
+        },
+      });
+      const parsed = safeParseJsonText(response.text || '{}', {});
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          success: true,
+          imageSvg: parsed.imageSvg,
+          imageDescription: parsed.imageDescription || 'Hình vẽ minh họa theo yêu cầu',
+        },
+      };
+    }
+
+    // 4. Solve Traditional Answers
+    if (endpoint.includes('/api/solve-traditional-answers')) {
+      const { multipleChoiceQuestions, essayQuestions, subject, grade } = body || {};
+      const response = await callClientGeminiWithFallback(ai, {
+        systemInstruction: `Bạn là chuyên gia thẩm định và giải đề thi hàng đầu Việt Nam môn ${subject || 'Khoa học tự nhiên'} Lớp ${grade || '7'}.
+Giải chính xác từng câu hỏi trắc nghiệm và viết lời giải chi tiết cụ thể cho từng câu tự luận (detailedSolution và guideSteps).
+TUYỆT ĐỐI KHÔNG viết chung chung kiểu "Liệt kê đầy đủ 04 quy tắc", mà phải liệt kê trực tiếp đầy đủ nội dung câu trả lời hoặc công thức, thay số, kết quả. Nếu câu hỏi yêu cầu vẽ hình chiếu/mạch điện/tia sáng/biểu diễn lực/đồ thị, bắt buộc cung cấp mã SVG trong answerImageSvg.`,
+        contents: `PHẦN TRẮC NGHIỆM:\n${JSON.stringify(multipleChoiceQuestions || [])}\n\nPHẦN TỰ LUẬN:\n${JSON.stringify(essayQuestions || [])}`,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            multipleChoiceAnswers: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  questionNumber: { type: Type.INTEGER },
+                  correctAnswer: { type: Type.STRING, enum: ['A', 'B', 'C', 'D'] },
+                  explanation: { type: Type.STRING },
+                },
+                required: ['questionNumber', 'correctAnswer'],
+              },
+            },
+            essayAnswers: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  questionNumber: { type: Type.INTEGER },
+                  detailedSolution: { type: Type.STRING },
+                  answerImageSvg: { type: Type.STRING },
+                  answerImageDescription: { type: Type.STRING },
+                  guideSteps: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        stepText: { type: Type.STRING },
+                        points: { type: Type.NUMBER },
+                      },
+                      required: ['stepText', 'points'],
+                    },
+                  },
+                },
+                required: ['questionNumber', 'detailedSolution', 'guideSteps'],
+              },
+            },
+          },
+          required: ['multipleChoiceAnswers', 'essayAnswers'],
+        },
+      });
+      const parsedData = safeParseJsonText(response.text || '{}', {});
+      if (Array.isArray(parsedData.essayAnswers) && Array.isArray(essayQuestions)) {
+        parsedData.essayAnswers.forEach((ans: any) => {
+          const origQ = essayQuestions.find((q: any) => q.questionNumber === ans.questionNumber);
+          const mergedQ = { ...(origQ || {}), ...ans };
+          if (isAnswerWithDiagram(mergedQ, subject) && (!ans.answerImageSvg || !ans.answerImageSvg.includes('<svg'))) {
+            ans.answerImageSvg = generateSvgForQuestion(
+              `${origQ?.questionText || ''} ${ans.detailedSolution || ''}`,
+              ans.answerImageDescription || origQ?.imageDescription || '',
+              subject || 'Khoa học tự nhiên',
+              grade || '7'
+            );
+            ans.answerImageDescription = ans.answerImageDescription || `Hình vẽ đáp án Câu ${ans.questionNumber}`;
+          }
+        });
+      }
+      return { ok: true, status: 200, data: { success: true, data: parsedData } };
+    }
+
+    // 5. Generate Traditional Exam / Matrix
+    if (endpoint.includes('/api/generate-traditional-exam')) {
+      const {
+        subject,
+        grade,
+        academicYear = '2026 - 2027',
+        examType,
+        duration,
+        schoolName,
+        departmentName = 'UBND PHƯỜNG BÁCH QUANG',
+        topicsText,
+        configuredTopics,
+        totalScore = 10.0,
+        multipleChoiceScore = 7.0,
+        essayScore = 3.0,
+        pointPerMC = 0.25,
+        mcCount: inputMCCount,
+        essayCount = 3,
+        ratioRecognition = 40,
+        ratioComprehension = 30,
+        ratioApplication = 20,
+        ratioAdvancedApplication = 10,
+        additionalNotes,
+        onlyMatrixAndSpec = false,
+        textbookData,
+      } = body || {};
+
+      const actualPointPerMC = Number(pointPerMC) || 0.25;
+      const actualMCScore = Number(multipleChoiceScore) || 7.0;
+      const actualEssayScore = Number(essayScore) || 3.0;
+      const actualTotalScore = Number(totalScore) || 10.0;
+      const mcCount = inputMCCount || Math.round(actualMCScore / actualPointPerMC);
+
+      let topicsPrompt = '';
+      if (configuredTopics && Array.isArray(configuredTopics) && configuredTopics.length > 0) {
+        topicsPrompt = configuredTopics
+          .map((ct: any, idx: number) => {
+            const units = Array.isArray(ct.units)
+              ? ct.units
+                  .map((u: any) => (typeof u === 'string' ? u : u.unitName || '').trim())
+                  .filter(Boolean)
+                  .join('; ')
+              : (ct.unitName || '').trim();
+            const userObjStr =
+              ct.learningObjectives && String(ct.learningObjectives).trim().length > 0
+                ? ` - Yêu cầu cần đạt cốt lõi người dùng nhập (BẮT BUỘC giữ nguyên các YCCĐ cốt lõi này VÀ dựa vào đó suy nghĩ, phát triển thêm YCCĐ phù hợp cho đầy đủ cả 4 mức độ Nhận biết, Thông hiểu, Vận dụng, Vận dụng cao theo từng đơn vị kiến thức và chủ đề "${ct.topicName}"): ${String(ct.learningObjectives).trim()}`
+                : '';
+            const suggestedUnits = !units ? inferKnowledgeUnitsForTopic(ct.topicName || `Chủ đề ${idx + 1}`, subject, grade) : [];
+            return `Chủ đề ${idx + 1}: "${ct.topicName}" (${ct.allocatedScore} điểm)${
+              units
+                ? ` - Đơn vị kiến thức: ${units}`
+                : ` - Đơn vị kiến thức: (Để trống -> Tự động phân tích thành các đơn vị kiến thức ${idx + 1}.1, ${idx + 1}.2... phù hợp CT GDPT 2018. Gợi ý: ${suggestedUnits.join('; ')})`
+            }${userObjStr}`;
+          })
+          .join('\n');
+      } else {
+        topicsPrompt = topicsText || 'Tự động chọn các chủ đề trọng tâm chuẩn SGK GDPT 2018';
+      }
+
+      const schema: any = {
+        type: Type.OBJECT,
+        properties: {
+          titleInfo: {
+            type: Type.OBJECT,
+            properties: {
+              departmentName: { type: Type.STRING },
+              schoolName: { type: Type.STRING },
+              examTitle: { type: Type.STRING },
+              subject: { type: Type.STRING },
+              grade: { type: Type.STRING },
+              academicYear: { type: Type.STRING },
+              durationMinutes: { type: Type.INTEGER },
+            },
+            required: ['departmentName', 'schoolName', 'examTitle', 'subject', 'grade', 'durationMinutes'],
+          },
+          scoreConfig: {
+            type: Type.OBJECT,
+            properties: {
+              totalScore: { type: Type.NUMBER },
+              multipleChoiceScore: { type: Type.NUMBER },
+              multipleChoiceCount: { type: Type.INTEGER },
+              pointPerMC: { type: Type.NUMBER },
+              essayScore: { type: Type.NUMBER },
+              essayCount: { type: Type.INTEGER },
+              ratioRecognition: { type: Type.NUMBER },
+              ratioComprehension: { type: Type.NUMBER },
+              ratioApplication: { type: Type.NUMBER },
+              ratioAdvancedApplication: { type: Type.NUMBER },
+            },
+            required: ['totalScore', 'multipleChoiceScore', 'essayScore'],
+          },
+          items: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                id: { type: Type.STRING },
+                topicIndex: { type: Type.INTEGER },
+                topicName: { type: Type.STRING },
+                unitCode: { type: Type.STRING },
+                unitName: { type: Type.STRING },
+                recognition: {
+                  type: Type.OBJECT,
+                  properties: { tn: { type: Type.INTEGER }, tl: { type: Type.INTEGER } },
+                  required: ['tn', 'tl'],
+                },
+                comprehension: {
+                  type: Type.OBJECT,
+                  properties: { tn: { type: Type.INTEGER }, tl: { type: Type.INTEGER } },
+                  required: ['tn', 'tl'],
+                },
+                application: {
+                  type: Type.OBJECT,
+                  properties: { tn: { type: Type.INTEGER }, tl: { type: Type.INTEGER } },
+                  required: ['tn', 'tl'],
+                },
+                advanced: {
+                  type: Type.OBJECT,
+                  properties: { tn: { type: Type.INTEGER }, tl: { type: Type.INTEGER } },
+                  required: ['tn', 'tl'],
+                },
+                rowScore: { type: Type.NUMBER },
+                learningObjectives: {
+                  type: Type.OBJECT,
+                  properties: {
+                    recognition: { type: Type.STRING },
+                    comprehension: { type: Type.STRING },
+                    application: { type: Type.STRING },
+                    advanced: { type: Type.STRING },
+                  },
+                  required: ['recognition', 'comprehension', 'application', 'advanced'],
+                },
+                questionCodes: {
+                  type: Type.OBJECT,
+                  properties: {
+                    recognition: { type: Type.STRING },
+                    comprehension: { type: Type.STRING },
+                    application: { type: Type.STRING },
+                    advanced: { type: Type.STRING },
+                  },
+                },
+              },
+              required: ['topicIndex', 'topicName', 'unitCode', 'unitName', 'recognition', 'comprehension', 'application', 'advanced', 'learningObjectives'],
+            },
+          },
+        },
+        required: ['titleInfo', 'scoreConfig', 'items'],
+      };
+
+      if (!onlyMatrixAndSpec) {
+        schema.properties.examPaper = {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            departmentHeader: { type: Type.STRING },
+            schoolHeader: { type: Type.STRING },
+            subjectTitle: { type: Type.STRING },
+            academicYear: { type: Type.STRING },
+            durationMinutes: { type: Type.INTEGER },
+            multipleChoicePartTitle: { type: Type.STRING },
+            multipleChoiceQuestions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  questionNumber: { type: Type.INTEGER },
+                  questionText: { type: Type.STRING },
+                  hasImage: { type: Type.BOOLEAN },
+                  imageDescription: { type: Type.STRING },
+                  imageSvg: { type: Type.STRING },
+                  optionA: { type: Type.STRING },
+                  optionB: { type: Type.STRING },
+                  optionC: { type: Type.STRING },
+                  optionD: { type: Type.STRING },
+                  correctAnswer: { type: Type.STRING, enum: ['A', 'B', 'C', 'D'] },
+                  explanation: { type: Type.STRING },
+                  level: { type: Type.STRING },
+                  unitCode: { type: Type.STRING },
+                },
+                required: ['questionNumber', 'questionText', 'optionA', 'optionB', 'optionC', 'optionD', 'correctAnswer'],
+              },
+            },
+            essayPartTitle: { type: Type.STRING },
+            essayQuestions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  questionNumber: { type: Type.INTEGER },
+                  points: { type: Type.NUMBER },
+                  questionText: { type: Type.STRING },
+                  hasImage: { type: Type.BOOLEAN },
+                  imageDescription: { type: Type.STRING },
+                  imageSvg: { type: Type.STRING },
+                  answerImageSvg: { type: Type.STRING },
+                  answerImageDescription: { type: Type.STRING },
+                  level: { type: Type.STRING },
+                  unitCode: { type: Type.STRING },
+                  detailedSolution: { type: Type.STRING },
+                  guideSteps: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        stepText: { type: Type.STRING },
+                        points: { type: Type.NUMBER },
+                      },
+                      required: ['stepText', 'points'],
+                    },
+                  },
+                },
+                required: ['questionNumber', 'points', 'questionText', 'detailedSolution', 'guideSteps'],
+              },
+            },
+          },
+          required: ['title', 'multipleChoiceQuestions', 'essayQuestions'],
+        };
+        schema.required.push('examPaper');
+      }
+
+      const textbookNoteTrad = buildTextbookReferenceInstruction(textbookData, subject, grade);
+      const tradPromptText = `Môn: ${subject} - Lớp: ${grade} - Năm học: ${academicYear}\nKì kiểm tra: ${examType} - Thời gian: ${duration} phút\nTrường: ${schoolName} - Đơn vị: ${departmentName}\nTổng điểm: ${actualTotalScore}đ (TN: ${actualMCScore}đ - ${mcCount} câu; TL: ${actualEssayScore}đ - ${essayCount} câu)\nTỉ lệ: Nhận biết ${ratioRecognition}%, Thông hiểu ${ratioComprehension}%, Vận dụng ${ratioApplication}%, Vận dụng cao ${ratioAdvancedApplication}%\nChủ đề:\n${topicsPrompt}\nGhi chú: ${additionalNotes || 'Không'}${textbookNoteTrad ? `\n\n${textbookNoteTrad}` : ''}`;
+
+      const response = await callClientGeminiWithFallback(ai, {
+        systemInstruction: `Bạn là chuyên gia khảo thí Bộ GD&ĐT Việt Nam. Hãy xây dựng Ma trận, Bản đặc tả (đầy đủ 4 mức độ Nhận biết, Thông hiểu, Vận dụng, Vận dụng cao trong learningObjectives; khi người dùng nhập yêu cầu cần đạt cốt lõi thì ngoài những yêu cầu cần đạt cốt lõi đó, hãy dựa vào đó và các mức độ nhận thức để suy nghĩ, phát triển yêu cầu cần đạt phù hợp với nội dung từng mức độ theo đơn vị kiến thức và chủ đề đó. TUYỆT ĐỐI KHÔNG ghi những câu dẫn chung chung như "Nhận biết, nêu được các kiến thức trọng tâm theo yêu cầu cần đạt:", "Vận dụng giải bài tập và xử lí tình huống thực tế theo yêu cầu cần đạt:", "Vận dụng cao giải quyết tình huống thực tiễn về:" mà GHI LUÔN trực tiếp các yêu cầu cần đạt cụ thể phù hợp với nội dung và chủ đề)${onlyMatrixAndSpec ? '' : ' và Đề kiểm tra kèm Hướng dẫn chấm chi tiết cụ thể (detailedSolution liệt kê trực tiếp đầy đủ nội dung câu trả lời, kèm answerImageSvg nếu câu hỏi yêu cầu vẽ hình)'}.
+BẮT BUỘC TUYỆT ĐỐI VỀ ĐIỂM CHỦ ĐỀ: Điểm tổng của TỪNG chủ đề (tổng điểm TN + TL các đơn vị kiến thức thuộc chủ đề đó) PHẢI BẰNG ĐÚNG CHÍNH XÁC điểm allocatedScore do người dùng nhập. TUYỆT ĐỐI KHÔNG tự ý tăng, giảm hay san điểm từ chủ đề này sang chủ đề khác.
+${buildStrictCurriculumLockInstruction(subject, grade)}`,
+        contents: buildClientContentsWithTextbookPdf(tradPromptText, textbookData),
+        responseMimeType: 'application/json',
+        responseSchema: schema,
+      });
+
+      const parsedData = safeParseJsonText(response.text || '{}', {});
+      const targetScoreConfig = {
+        totalScore: actualTotalScore,
+        multipleChoiceScore: actualMCScore,
+        multipleChoiceCount: mcCount,
+        pointPerMC: actualPointPerMC,
+        essayScore: actualEssayScore,
+        essayCount: Number(essayCount) || 3,
+        ratioRecognition: Number(ratioRecognition) || 40,
+        ratioComprehension: Number(ratioComprehension) || 30,
+        ratioApplication: Number(ratioApplication) || 20,
+        ratioAdvancedApplication: Number(ratioAdvancedApplication) || 10,
+        ratioMultipleChoice: Math.round((actualMCScore / actualTotalScore) * 100),
+        ratioEssay: Math.round((actualEssayScore / actualTotalScore) * 100),
+        configuredTopics: Array.isArray(configuredTopics) ? configuredTopics : [],
+      };
+
+      if (Array.isArray(parsedData.items)) {
+        parsedData.items = parsedData.items.map((it: any) => ({
+          ...it,
+          learningObjectives: {
+            recognition: cleanObjectivesClient(it.learningObjectives?.recognition || ''),
+            comprehension: cleanObjectivesClient(it.learningObjectives?.comprehension || ''),
+            application: cleanObjectivesClient(it.learningObjectives?.application || ''),
+            advanced: cleanObjectivesClient(it.learningObjectives?.advanced || ''),
+          },
+        }));
+      } else {
+        parsedData.items = [];
+      }
+
+      parsedData.items = normalizeAndSyncTraditionalMatrix(
+        parsedData.items,
+        targetScoreConfig,
+        subject,
+        grade
+      );
+
+      const syncedConfiguredTopics = syncConfiguredTopicsFromMatrixItems(
+        targetScoreConfig.configuredTopics,
+        parsedData.items,
+        actualPointPerMC
+      );
+
+      parsedData.scoreConfig = {
+        ...(parsedData.scoreConfig || {}),
+        ...targetScoreConfig,
+        configuredTopics: syncedConfiguredTopics,
+      };
+
+      if (!onlyMatrixAndSpec) {
+        parsedData.examPaper = enforceExamPaperMatchesBlueprint(
+          parsedData.examPaper || {},
+          parsedData.items,
+          parsedData.scoreConfig,
+          parsedData.titleInfo || {
+            departmentName,
+            schoolName,
+            examTitle: examType,
+            subject,
+            grade,
+            academicYear,
+            durationMinutes: duration || 90,
+          }
+        );
+
+        if (Array.isArray(parsedData.examPaper?.essayQuestions)) {
+          parsedData.examPaper.essayQuestions.forEach((eq: any) => {
+            if (isAnswerWithDiagram(eq, subject) && (!eq.answerImageSvg || !eq.answerImageSvg.includes('<svg'))) {
+              eq.answerImageSvg = generateSvgForQuestion(
+                `${eq.questionText || ''} ${eq.detailedSolution || ''}`,
+                eq.answerImageDescription || eq.imageDescription || '',
+                subject,
+                grade
+              );
+              eq.answerImageDescription = eq.answerImageDescription || `Hình vẽ đáp án Câu ${eq.questionNumber}`;
+            }
+          });
+        }
+        parsedData.examPaper = await repairExamDiagramsUsingCaller(
+          parsedData.examPaper,
+          subject || '',
+          grade || '',
+          async (opts) => {
+            const r = await callClientGeminiWithFallback(ai, {
+              systemInstruction: opts.systemInstruction,
+              contents: opts.contents,
+              responseMimeType: 'application/json',
+              responseSchema: opts.responseSchema,
+              preferredModel: 'gemini-3.1-pro-preview',
+            });
+            return safeParseJsonText(r.text || '[]', []);
+          },
+          async (opts) => {
+            const r = await generateGoogleEducationalImage(ai, opts);
+            return r.ok ? r.dataUrl || null : null;
+          }
+        );
+        parsedData.examPaper = sanitizeExamObject(parsedData.examPaper);
+      }
+      return { ok: true, status: 200, data: { success: true, data: parsedData } };
+    }
+
+    // 6. Regenerate Traditional Exam Paper from existing Matrix & Spec
+    if (endpoint.includes('/api/regenerate-traditional-exam-paper')) {
+      const { items, scoreConfig, titleInfo, textbookData: bodyTextbookData } = body || {};
+      const textbookData = bodyTextbookData || scoreConfig?.textbookData;
+      const subject = titleInfo?.subject || 'Khoa học tự nhiên';
+      const grade = titleInfo?.grade || '7';
+      const blueprint = buildQuestionBlueprintFromSpec(
+        items || [],
+        scoreConfig || {
+          totalScore: 10,
+          multipleChoiceScore: 7,
+          multipleChoiceCount: 28,
+          pointPerMC: 0.25,
+          essayScore: 3,
+          essayCount: 3,
+          ratioRecognition: 40,
+          ratioComprehension: 30,
+          ratioApplication: 20,
+          ratioAdvancedApplication: 10,
+          ratioMultipleChoice: 70,
+          ratioEssay: 30,
+        },
+        subject,
+        grade
+      );
+
+      const mcBlueprintText = blueprint.mcBlueprint
+        .map(
+          (b) =>
+            `- Câu ${b.questionNumber} (Mã ${b.questionCode}, ${b.points}đ, Mức độ: ${b.levelLabel}): [${b.unitCode}] "${b.unitName}" (${b.topicName}). YCCĐ: ${b.requiredObjective.replace(/\n/g, '; ')}`
+        )
+        .join('\n');
+
+      const essayBlueprintText = blueprint.essayBlueprint
+        .map(
+          (b) =>
+            `- Câu ${b.questionNumber} (Mã ${b.questionCode}, ${b.points} điểm, Mức độ: ${b.levelLabel}): [${b.unitCode}] "${b.unitName}" (${b.topicName}). YCCĐ: ${b.requiredObjective.replace(/\n/g, '; ')}`
+        )
+        .join('\n');
+
+      const textbookNoteRegen = buildTextbookReferenceInstruction(textbookData, subject, grade);
+      const regenPromptText = `Môn: ${subject} - Lớp: ${grade}\nTiêu đề: ${titleInfo?.examTitle || 'ĐỀ KIỂM TRA ĐỊNH KÌ'}\n\nI. CÂU HỎI TRẮC NGHIỆM (${blueprint.mcBlueprint.length} câu):\n${mcBlueprintText}\n\nII. CÂU HỎI TỰ LUẬN (${blueprint.essayBlueprint.length} câu):\n${essayBlueprintText}${textbookNoteRegen ? `\n\n${textbookNoteRegen}` : ''}`;
+
+      const response = await callClientGeminiWithFallback(ai, {
+        systemInstruction: `Bạn là chuyên gia khảo thí Bộ GD&ĐT Việt Nam. Dựa trên Ma trận và Bản đặc tả được cung cấp, hãy biên soạn Đề kiểm tra và Hướng dẫn chấm chi tiết khớp 1-1 với danh sách câu hỏi (detailedSolution và guideSteps phải là lời giải cụ thể đầy đủ cho từng câu hỏi, kèm answerImageSvg nếu câu hỏi yêu cầu vẽ hình chiếu/mạch điện/quang học/biểu diễn lực/đồ thị).
+${buildStrictCurriculumLockInstruction(subject, grade)}`,
+        contents: buildClientContentsWithTextbookPdf(regenPromptText, textbookData),
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            departmentHeader: { type: Type.STRING },
+            schoolHeader: { type: Type.STRING },
+            subjectTitle: { type: Type.STRING },
+            academicYear: { type: Type.STRING },
+            durationMinutes: { type: Type.INTEGER },
+            multipleChoicePartTitle: { type: Type.STRING },
+            multipleChoiceQuestions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  questionNumber: { type: Type.INTEGER },
+                  questionText: { type: Type.STRING },
+                  hasImage: { type: Type.BOOLEAN },
+                  imageDescription: { type: Type.STRING },
+                  imageSvg: { type: Type.STRING },
+                  optionA: { type: Type.STRING },
+                  optionB: { type: Type.STRING },
+                  optionC: { type: Type.STRING },
+                  optionD: { type: Type.STRING },
+                  correctAnswer: { type: Type.STRING, enum: ['A', 'B', 'C', 'D'] },
+                  explanation: { type: Type.STRING },
+                  level: { type: Type.STRING },
+                  unitCode: { type: Type.STRING },
+                },
+                required: ['questionNumber', 'questionText', 'optionA', 'optionB', 'optionC', 'optionD', 'correctAnswer'],
+              },
+            },
+            essayPartTitle: { type: Type.STRING },
+            essayQuestions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  questionNumber: { type: Type.INTEGER },
+                  points: { type: Type.NUMBER },
+                  questionText: { type: Type.STRING },
+                  hasImage: { type: Type.BOOLEAN },
+                  imageDescription: { type: Type.STRING },
+                  imageSvg: { type: Type.STRING },
+                  answerImageSvg: { type: Type.STRING },
+                  answerImageDescription: { type: Type.STRING },
+                  level: { type: Type.STRING },
+                  unitCode: { type: Type.STRING },
+                  detailedSolution: { type: Type.STRING },
+                  guideSteps: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        stepText: { type: Type.STRING },
+                        points: { type: Type.NUMBER },
+                      },
+                      required: ['stepText', 'points'],
+                    },
+                  },
+                },
+                required: ['questionNumber', 'points', 'questionText', 'detailedSolution', 'guideSteps'],
+              },
+            },
+          },
+          required: ['title', 'multipleChoiceQuestions', 'essayQuestions'],
+        },
+      });
+      const rawParsedData = safeParseJsonText(response.text || '{}', {});
+      const parsedData = enforceExamPaperMatchesBlueprint(
+        rawParsedData,
+        blueprint.syncedItems,
+        scoreConfig || {
+          totalScore: 10,
+          multipleChoiceScore: 7,
+          multipleChoiceCount: 28,
+          pointPerMC: 0.25,
+          essayScore: 3,
+          essayCount: 3,
+          ratioRecognition: 40,
+          ratioComprehension: 30,
+          ratioApplication: 20,
+          ratioAdvancedApplication: 10,
+          ratioMultipleChoice: 70,
+          ratioEssay: 30,
+        },
+        titleInfo
+      );
+      if (Array.isArray(parsedData.essayQuestions)) {
+        parsedData.essayQuestions.forEach((eq: any) => {
+          if (isAnswerWithDiagram(eq, subject) && (!eq.answerImageSvg || !eq.answerImageSvg.includes('<svg'))) {
+            eq.answerImageSvg = generateSvgForQuestion(
+              `${eq.questionText || ''} ${eq.detailedSolution || ''}`,
+              eq.answerImageDescription || eq.imageDescription || '',
+              subject,
+              grade
+            );
+            eq.answerImageDescription = eq.answerImageDescription || `Hình vẽ đáp án Câu ${eq.questionNumber}`;
+          }
+        });
+      }
+      const repairedPaper = await repairExamDiagramsUsingCaller(
+        parsedData,
+        subject || '',
+        grade || '',
+        async (opts) => {
+          const r = await callClientGeminiWithFallback(ai, {
+            systemInstruction: opts.systemInstruction,
+            contents: opts.contents,
+            responseMimeType: 'application/json',
+            responseSchema: opts.responseSchema,
+            preferredModel: 'gemini-3.1-pro-preview',
+          });
+          return safeParseJsonText(r.text || '[]', []);
+        },
+        async (opts) => {
+          const r = await generateGoogleEducationalImage(ai, opts);
+          return r.ok ? r.dataUrl || null : null;
+        }
+      );
+      return { ok: true, status: 200, data: { success: true, data: sanitizeExamObject(repairedPaper) } };
+    }
+
+    // 7. CV 7991 Matrix generation
+    if (endpoint.includes('/api/generate-matrix')) {
+      const { subject, grade, examType, duration, schoolName, topics, distributionPreference, additionalRequirements, textbookData } = body || {};
+      const textbookNoteMatrix = buildTextbookReferenceInstruction(textbookData, subject, grade);
+      const matrixPromptText = `Môn: ${subject} - Lớp: ${grade} - Kì thi: ${examType || 'Cuối học kì 1'} - Thời gian: ${duration || 90} phút - Trường: ${schoolName || ''}\nChủ đề: ${topics ? JSON.stringify(topics) : 'Tự động theo SGK GDPT 2018'}\nPhân phối: ${distributionPreference || ''}\nYêu cầu thêm: ${additionalRequirements || ''}${textbookNoteMatrix ? `\n\n${textbookNoteMatrix}` : ''}`;
+      const response = await callClientGeminiWithFallback(ai, {
+        systemInstruction: `Bạn là chuyên gia khảo thí Bộ GD&ĐT Việt Nam. Tạo Ma trận và Bản đặc tả đề kiểm tra định kì theo Công văn 7991/BGDĐT-GDTrH với đầy đủ 3 mức độ Nhận biết, Thông hiểu, Vận dụng trong learningObjectives.
+${buildStrictCurriculumLockInstruction(subject, grade)}`,
+        contents: buildClientContentsWithTextbookPdf(matrixPromptText, textbookData),
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            titleInfo: {
+              type: Type.OBJECT,
+              properties: {
+                departmentName: { type: Type.STRING },
+                schoolName: { type: Type.STRING },
+                examTitle: { type: Type.STRING },
+                subject: { type: Type.STRING },
+                grade: { type: Type.STRING },
+                academicYear: { type: Type.STRING },
+                durationMinutes: { type: Type.INTEGER },
+              },
+              required: ['departmentName', 'schoolName', 'examTitle', 'subject', 'grade', 'durationMinutes'],
+            },
+            scoreSettings: {
+              type: Type.OBJECT,
+              properties: {
+                multipleChoiceScore: { type: Type.NUMBER },
+                trueFalseScore: { type: Type.NUMBER },
+                shortAnswerScore: { type: Type.NUMBER },
+                essayScore: { type: Type.NUMBER },
+                totalScore: { type: Type.NUMBER },
+              },
+              required: ['multipleChoiceScore', 'trueFalseScore', 'shortAnswerScore', 'essayScore', 'totalScore'],
+            },
+            items: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  id: { type: Type.STRING },
+                  topicName: { type: Type.STRING },
+                  unitName: { type: Type.STRING },
+                  learningObjectives: {
+                    type: Type.OBJECT,
+                    properties: {
+                      recognition: { type: Type.STRING },
+                      comprehension: { type: Type.STRING },
+                      application: { type: Type.STRING },
+                    },
+                    required: ['recognition', 'comprehension', 'application'],
+                  },
+                  multipleChoice: {
+                    type: Type.OBJECT,
+                    properties: {
+                      recognition: { type: Type.INTEGER },
+                      comprehension: { type: Type.INTEGER },
+                      application: { type: Type.INTEGER },
+                      note: { type: Type.STRING },
+                    },
+                    required: ['recognition', 'comprehension', 'application'],
+                  },
+                  trueFalse: {
+                    type: Type.OBJECT,
+                    properties: {
+                      recognition: { type: Type.INTEGER },
+                      comprehension: { type: Type.INTEGER },
+                      application: { type: Type.INTEGER },
+                      note: { type: Type.STRING },
+                    },
+                    required: ['recognition', 'comprehension', 'application'],
+                  },
+                  shortAnswer: {
+                    type: Type.OBJECT,
+                    properties: {
+                      recognition: { type: Type.INTEGER },
+                      comprehension: { type: Type.INTEGER },
+                      application: { type: Type.INTEGER },
+                      note: { type: Type.STRING },
+                    },
+                    required: ['recognition', 'comprehension', 'application'],
+                  },
+                  essay: {
+                    type: Type.OBJECT,
+                    properties: {
+                      recognition: { type: Type.INTEGER },
+                      comprehension: { type: Type.INTEGER },
+                      application: { type: Type.INTEGER },
+                      note: { type: Type.STRING },
+                    },
+                    required: ['recognition', 'comprehension', 'application'],
+                  },
+                },
+                required: ['id', 'topicName', 'unitName', 'learningObjectives', 'multipleChoice', 'trueFalse', 'shortAnswer', 'essay'],
+              },
+            },
+            notes: { type: Type.ARRAY, items: { type: Type.STRING } },
+          },
+          required: ['titleInfo', 'scoreSettings', 'items'],
+        },
+      });
+      const parsedData = safeParseJsonText(response.text || '{}', {});
+      if (Array.isArray(parsedData.items)) {
+        parsedData.items = parsedData.items.map((it: any) => ({
+          ...it,
+          learningObjectives: ensureCV7991LearningObjectives(it, subject, grade),
+        }));
+      }
+      return { ok: true, status: 200, data: { success: true, data: parsedData } };
+    }
+
+    // 8. CV 7991 Exam Paper generation
+    if (endpoint.includes('/api/generate-exam-paper')) {
+      const { plan, numberOfExams = 1, textbookData: bodyTextbookData } = body || {};
+      const textbookData = bodyTextbookData || plan?.scoreSettings?.textbookData;
+      const countExams = Math.min(4, Math.max(1, parseInt(numberOfExams) || 1));
+      const examCodes = Array.from({ length: countExams }, (_, i) => `${101 + i}`);
+      const subject = plan?.titleInfo?.subject || 'Khoa học tự nhiên';
+      const grade = plan?.titleInfo?.grade || '7';
+      const textbookNotePaper = buildTextbookReferenceInstruction(textbookData, subject, grade);
+
+      const exams = await Promise.all(
+        examCodes.map(async (code) => {
+          const paperPromptText = `Mã đề: ${code}\nMôn: ${subject} - Lớp: ${grade}\nMa trận & Đặc tả:\n${JSON.stringify(plan)}${textbookNotePaper ? `\n\n${textbookNotePaper}` : ''}`;
+          const response = await callClientGeminiWithFallback(ai, {
+            systemInstruction: `Bạn là chuyên gia khảo thí Bộ GD&ĐT Việt Nam. Biên soạn Đề kiểm tra định kì theo Công văn 7991/BGDĐT-GDTrH kèm đáp án và lời giải tự luận chi tiết cụ thể (detailedSolution liệt kê trực tiếp đầy đủ nội dung câu trả lời, kèm answerImageSvg nếu câu hỏi yêu cầu vẽ hình).
+${buildStrictCurriculumLockInstruction(subject, grade)}
+QUY TẮC HÌNH VẼ: Nếu câu hỏi có hình vẽ/đồ thị/sơ đồ/hình học, đặt hasImage: true và vẽ mã <svg width="420" height="250" viewBox="0 0 420 250" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">...</svg> khớp 100% dữ kiện, tên đỉnh và tọa độ của câu hỏi (KHÔNG dùng scaleY(-1)).`,
+            contents: buildClientContentsWithTextbookPdf(paperPromptText, textbookData),
+            responseMimeType: 'application/json',
+          });
+          const parsedExam = safeParseJsonText(response.text || '{}', {});
+          parsedExam.examCode = code;
+          parsedExam.subject = subject;
+          parsedExam.grade = grade;
+          if (parsedExam.part4?.questions && Array.isArray(parsedExam.part4.questions)) {
+            parsedExam.part4.questions.forEach((eq: any) => {
+              if (isAnswerWithDiagram(eq, subject) && (!eq.answerImageSvg || !eq.answerImageSvg.includes('<svg'))) {
+                eq.answerImageSvg = generateSvgForQuestion(
+                  `${eq.questionText || ''} ${eq.detailedSolution || ''}`,
+                  eq.answerImageDescription || eq.imageDescription || '',
+                  subject,
+                  grade
+                );
+                eq.answerImageDescription = eq.answerImageDescription || `Hình vẽ đáp án Câu ${eq.questionNumber}`;
+              }
+            });
+          }
+          const repaired = await repairExamDiagramsUsingCaller(
+            sanitizeExamObject(parsedExam),
+            subject,
+            grade,
+            async (opts) => {
+              const r = await callClientGeminiWithFallback(ai, {
+                systemInstruction: opts.systemInstruction,
+                contents: opts.contents,
+                responseMimeType: 'application/json',
+                responseSchema: opts.responseSchema,
+                preferredModel: 'gemini-3.1-pro-preview',
+              });
+              return safeParseJsonText(r.text || '[]', []);
+            },
+            async (opts) => {
+              const r = await generateGoogleEducationalImage(ai, opts);
+              return r.ok ? r.dataUrl || null : null;
+            }
+          );
+          return sanitizeExamObject(repaired);
+        })
+      );
+
+      return { ok: true, status: 200, data: { success: true, data: exams } };
+    }
+
+    // 9. Parse Original Exam File (.docx / .pdf / .txt)
+    if (endpoint.includes('/api/parse-exam-file')) {
+      let { fileText, base64Data, fileName, fileType, extractedImages } = body || {};
+      const lowerName = (fileName || '').toLowerCase();
+      let extractedHtml = '';
+      let collectedImages: Array<{ id?: string; mimeType: string; base64Data: string }> = Array.isArray(extractedImages)
+        ? extractedImages.filter((im: any) => im && im.base64Data && im.mimeType)
+        : [];
+
+      // Extract rich HTML (with embedded images) + text markers from .docx or .txt on client if needed
+      if (base64Data && (fileType === 'docx' || lowerName.endsWith('.docx'))) {
+        try {
+          const binaryString = window.atob(base64Data);
+          const len = binaryString.length;
+          const bytes = new Uint8Array(len);
+          for (let i = 0; i < len; i++) {
+            bytes[i] = binaryString.charCodeAt(i);
+          }
+          const htmlRes = await mammoth.convertToHtml({ arrayBuffer: bytes.buffer });
+          if (htmlRes?.value && htmlRes.value.trim().length > 0) {
+            const parsedHtml = extractImagesFromHtmlAndConvertMarkers(htmlRes.value);
+            extractedHtml = parsedHtml.sanitizedHtml;
+            if (collectedImages.length === 0 && parsedHtml.images.length > 0) {
+              collectedImages = parsedHtml.images.map((im) => ({
+                id: im.id,
+                mimeType: im.mimeType,
+                base64Data: im.base64Data,
+              }));
+            }
+            if (!fileText || fileText.trim().length < 20) {
+              fileText = parsedHtml.textWithMarkers;
+            }
+          }
+          if (!fileText || fileText.trim().length < 20) {
+            const mammothRes = await mammoth.extractRawText({ arrayBuffer: bytes.buffer });
+            if (mammothRes?.value) fileText = mammothRes.value;
+          }
+        } catch (mErr) {
+          console.warn('Client mammoth extraction error:', mErr);
+        }
+      } else if ((!fileText || fileText.trim().length === 0) && base64Data && (fileType === 'txt' || lowerName.endsWith('.txt'))) {
+        try {
+          const binaryString = window.atob(base64Data);
+          const bytes = new Uint8Array(binaryString.length);
+          for (let i = 0; i < binaryString.length; i++) {
+            bytes[i] = binaryString.charCodeAt(i);
+          }
+          fileText = new TextDecoder('utf-8').decode(bytes);
+        } catch (_) {}
+      }
+
+      const isPdf = fileType === 'pdf' || lowerName.endsWith('.pdf');
+      if ((!fileText || fileText.trim().length === 0) && (!base64Data || !isPdf)) {
+        return {
+          ok: false,
+          status: 400,
+          error:
+            'Không thể đọc được nội dung văn bản từ file tải lên. Vui lòng thử lại với file .docx, .pdf khác hoặc dán nội dung đề thi trực tiếp.',
+        };
+      }
+
+      const systemPrompt = `Bạn là chuyên gia khảo thí và đo lường đánh giá giáo dục hàng đầu của Bộ GD&ĐT Việt Nam theo Chương trình GDPT 2018 (Công văn 7991/BGDĐT-GDTrH, Thông tư 22/2021/TT-BGDĐT).
+Nhiệm vụ: Phân tích cấu trúc toàn diện của ĐỀ THI GỐC do giáo viên tải lên (bao gồm cả hình ảnh / đồ thị / sơ đồ có trong đề gốc).
+Hãy nhận diện:
+1. Thông tin kỳ thi (detectedSubject, detectedGrade, detectedDuration, detectedTitle, detectedSchool).
+2. Cấu trúc câu hỏi (part1MC, part2TF, part3SA, part4Essay, totalEstimatedQuestions, totalEstimatedScore).
+3. questionImageMap: Liệt kê TẤT CẢ các câu hỏi trong đề gốc có chứa hình ảnh/đồ thị/sơ đồ hoặc dấu hiệu [HÌNH ẢNH ĐỀ GỐC #k] (questionNumber, part, hasImage, description, imageIndex).
+4. Tóm tắt súc tích: summary và topicsList.
+5. cleanExamText: Toàn bộ nội dung đề thi gốc đã được làm sạch, giữ nguyên các câu hỏi và các dấu hiệu [HÌNH ẢNH ĐỀ GỐC #k].`;
+
+      let contentsPayload: any;
+      if (base64Data && isPdf) {
+        contentsPayload = [
+          { inlineData: { data: base64Data, mimeType: 'application/pdf' } },
+          {
+            text: `Hãy trích xuất toàn bộ nội dung câu hỏi vào cleanExamText, nhận diện TẤT CẢ hình ảnh/đồ thị vào questionImageMap và phân tích cấu trúc đề thi trong PDF "${fileName || 'De_thi_goc.pdf'}".`,
+          },
+        ];
+      } else if (collectedImages.length > 0) {
+        contentsPayload = [
+          {
+            text: `Dưới đây là nội dung đề thi gốc "${fileName || 'Đề kiểm tra'}" (các dấu [HÌNH ẢNH ĐỀ GỐC #1], [#2]... ứng với các ảnh đính kèm theo thứ tự):\n\n${(fileText || '').slice(0, 28000)}`,
+          },
+          ...collectedImages.slice(0, 8).map((im) => ({
+            inlineData: { data: im.base64Data, mimeType: im.mimeType },
+          })),
+        ];
+      } else {
+        contentsPayload = `Dưới đây là nội dung tài liệu đề thi gốc "${fileName || 'Đề kiểm tra'}":\n\n${(fileText || '').slice(0, 30000)}`;
+      }
+
+      try {
+        const response = await callClientGeminiWithFallback(ai, {
+          systemInstruction: systemPrompt,
+          contents: contentsPayload,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              detectedSubject: { type: Type.STRING },
+              detectedGrade: { type: Type.STRING },
+              detectedDuration: { type: Type.INTEGER },
+              detectedTitle: { type: Type.STRING },
+              detectedSchool: { type: Type.STRING },
+              summary: { type: Type.STRING },
+              totalEstimatedQuestions: { type: Type.INTEGER },
+              partCounts: {
+                type: Type.OBJECT,
+                properties: {
+                  part1MC: { type: Type.INTEGER },
+                  part2TF: { type: Type.INTEGER },
+                  part3SA: { type: Type.INTEGER },
+                  part4Essay: { type: Type.INTEGER },
+                },
+                required: ['part1MC', 'part2TF', 'part3SA', 'part4Essay'],
+              },
+              totalEstimatedScore: { type: Type.NUMBER },
+              topicsList: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              questionImageMap: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    questionNumber: { type: Type.INTEGER },
+                    part: { type: Type.STRING },
+                    hasImage: { type: Type.BOOLEAN },
+                    description: { type: Type.STRING },
+                    imageIndex: { type: Type.INTEGER },
+                  },
+                  required: ['questionNumber', 'hasImage', 'description'],
+                },
+              },
+              cleanExamText: { type: Type.STRING },
+            },
+            required: ['summary', 'totalEstimatedQuestions', 'partCounts', 'cleanExamText'],
+          },
+          preferredModel: 'gemini-2.5-flash',
+        });
+
+        const parsedAnalysis = safeParseJsonText(response.text || '{}', {});
+        parsedAnalysis.fileName = fileName;
+        if (
+          fileText &&
+          (!parsedAnalysis.cleanExamText || parsedAnalysis.cleanExamText.trim().length < fileText.trim().length * 0.65)
+        ) {
+          parsedAnalysis.cleanExamText = fileText.slice(0, 30000);
+        }
+
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            success: true,
+            data: parsedAnalysis,
+            extractedText: fileText || parsedAnalysis.cleanExamText || '',
+            extractedHtml: extractedHtml || undefined,
+          },
+        };
+      } catch (aiErr: any) {
+        // Fallback to local regex analysis if fileText is already extracted
+        if (fileText && fileText.trim().length > 20) {
+          const fallbackAnalysis = buildLocalExamAnalysisFallback(fileText, fileName || 'Đề gốc');
+          return {
+            ok: true,
+            status: 200,
+            data: {
+              success: true,
+              data: fallbackAnalysis,
+              extractedText: fileText,
+            },
+          };
+        }
+        throw aiErr;
+      }
+    }
+
+    // 10. Generate Similar Exams (/api/generate-similar-exams)
+    if (endpoint.includes('/api/generate-similar-exams')) {
+      const { originalExamText, originalPdfBase64, originalImages, questionImageMap, settings } = body || {};
+      if (!originalExamText || String(originalExamText).trim().length === 0) {
+        return {
+          ok: false,
+          status: 400,
+          error: 'Nội dung đề thi gốc không được để trống.',
+        };
+      }
+
+      const count = Math.min(4, Math.max(1, Number(settings?.count) || 2));
+      const examCodes: string[] =
+        settings?.examCodes && Array.isArray(settings.examCodes) && settings.examCodes.length >= count
+          ? settings.examCodes.slice(0, count)
+          : Array.from({ length: count }, (_, i) => String(101 + i));
+
+      const similarityType = settings?.similarityType || 'parallel';
+      const subject = settings?.subject || 'Toán học';
+      const grade = settings?.grade || '12';
+      const duration = settings?.durationMinutes || 90;
+      const school = settings?.schoolName || 'TRƯỜNG THPT';
+      const year = settings?.academicYear || '2026 - 2027';
+      const examTitle = settings?.examTitle || 'ĐỀ KIỂM TRA ĐỊNH KÌ';
+
+      const parsedOrig = parseQuestionsFromOriginalExamText(String(originalExamText));
+
+      const systemPrompt = `Bạn là chuyên gia khảo thí và đo lường đánh giá giáo dục hàng đầu của Bộ GD&ĐT Việt Nam theo Chương trình GDPT 2018 (Công văn 7991/BGDĐT-GDTrH).
+Nhiệm vụ cốt lõi: Dựa trên VĂN BẢN ĐỀ THI GỐC được cung cấp, bạn hãy xây dựng chính xác ${count} BỘ ĐỀ THI TƯƠNG TỰ (Mã đề: ${examCodes.join(', ')}), hoạt động độc lập, có chất lượng sư phạm xuất sắc.
+
+QUY TẮC BẮT BUỘC:
+1. ĐẦY ĐỦ 100% CÂU HỎI RÕ RÀNG:
+   - BẮT BUỘC tạo đầy đủ toàn bộ danh sách câu hỏi trong các phần tương ứng với đề gốc:
+     * Phần I (part1.questions): ${parsedOrig.part1Questions.length > 0 ? `Bắt buộc tạo đủ ${parsedOrig.part1Questions.length} câu hỏi trắc nghiệm 4 lựa chọn A, B, C, D rõ ràng.` : 'Nếu đề gốc có câu trắc nghiệm 4 lựa chọn thì tạo đầy đủ.'}
+     * Phần II (part2.questions): ${parsedOrig.part2Questions.length > 0 ? `Bắt buộc tạo đủ ${parsedOrig.part2Questions.length} câu hỏi Đúng/Sai, mỗi câu đủ 4 ý a, b, c, d rõ ràng.` : 'Nếu đề gốc có câu Đúng/Sai thì tạo đầy đủ.'}
+     * Phần III (part3.questions): ${parsedOrig.part3Questions.length > 0 ? `Bắt buộc tạo đủ ${parsedOrig.part3Questions.length} câu hỏi trả lời ngắn rõ ràng.` : 'Nếu đề gốc có câu trả lời ngắn thì tạo đầy đủ.'}
+     * Phần IV (part4.questions): ${parsedOrig.part4Questions.length > 0 ? `Bắt buộc tạo đủ ${parsedOrig.part4Questions.length} câu hỏi tự luận kèm lời giải chi tiết rõ ràng.` : 'Nếu đề gốc có câu tự luận thì tạo đầy đủ.'}
+   - Trong trường questionText KHÔNG ghi lặp lại "Câu 1:", trong trường optionA/B/C/D KHÔNG ghi lặp lại "A.", "B.", "C.", "D.".
+   - TUYỆT ĐỐI KHÔNG được bỏ trống mảng questions của bất kỳ phần nào có trong đề gốc!
+2. CHẾ ĐỘ TẠO ĐỀ TƯƠNG TỰ (${String(similarityType).toUpperCase()}):
+   ${
+     similarityType === 'parallel'
+       ? '- TƯƠNG ĐỒNG CAO (ĐỔI SỐ LIỆU & NGỮ CẢNH): Giữ nguyên 100% dạng toán, phương pháp tư duy, hiện tượng khoa học của câu gốc; thay đổi số liệu, thông số, hệ số hàm số, tên nhân vật, bối cảnh thực tế sao cho phép tính logic, nghiệm đẹp.'
+       : similarityType === 'shuffle_variant'
+       ? '- HOÁN ĐỔI & BIẾN THỂ CHỐNG GIAN LẬN: Đổi số liệu tương đương, đồng thời hoán đổi vị trí câu hỏi trong cùng mức độ nhận thức và đảo ngẫu nhiên vị trí các phương án đúng A/B/C/D giữa các mã đề.'
+       : '- PHÁT TRIỂN TƯƠNG ĐƯƠNG THEO CHUẨN ĐẦU RA: Giữ nguyên mức độ nhận thức và mạch kiến thức, xây dựng bài toán tương đương nhưng có tình huống sáng tạo mới.'
+   }
+3. HÌNH VẼ, ĐỒ THỊ VÀ SƠ ĐỒ (SVG CHUẨN ĐẸP):
+   - Đối với câu hỏi có hình vẽ, đồ thị, sơ đồ mạch điện, hình học: đặt hasImage: true và cung cấp mã SVG hoàn chỉnh trong imageSvg kèm imageDescription.
+4. ĐÁP ÁN VÀ THANG ĐIỂM (BAREM CHẤM) CHI TIẾT:
+   - Phần I: correctAnswer ('A' | 'B' | 'C' | 'D') và explanation chi tiết.
+   - Phần II: mỗi ý (a, b, c, d) có isCorrect (boolean) và explanation rõ ràng.
+   - Phần III: correctAnswer và explanation từng bước.
+   - Phần IV (Tự luận): detailedSolution và từng bước stepText trong guideSteps phải là lời giải chi tiết cụ thể cho mỗi câu hỏi, kèm answerImageSvg nếu câu hỏi yêu cầu vẽ hình.`;
+
+      const imageHintLines =
+        Array.isArray(questionImageMap) && questionImageMap.length > 0
+          ? `\nDANH SÁCH CÂU HỎI CÓ HÌNH ẢNH TRONG ĐỀ GỐC (BẮT BUỘC câu tương tự tương ứng phải có hasImage: true và hình vẽ/đồ thị khớp 100% dữ kiện mới):\n${questionImageMap
+              .map((qm: any) => `- Câu ${qm.questionNumber}: ${qm.description || 'Có hình minh họa'}`)
+              .join('\n')}`
+          : '';
+
+      const userPrompt = `ĐỀ THI GỐC ĐỂ PHÂN TÍCH VÀ TẠO ĐỀ TƯƠNG TỰ:
+Môn: ${subject} - Lớp: ${grade} - Thời gian: ${duration} phút
+Trường: ${school} - Năm học: ${year}
+Tiêu đề: ${examTitle}
+${imageHintLines}
+
+NỘI DUNG ĐỀ GỐC:
+${String(originalExamText).slice(0, 30000)}
+
+LƯU Ý ĐẶC BIỆT VỀ HÌNH ẢNH TƯƠNG TỰ:
+Nếu đề gốc (hoặc file PDF / hình ảnh đính kèm) có câu hỏi sử dụng hình vẽ, đồ thị, mạch điện, hình học hay ảnh minh họa thì câu hỏi tương tự TƯƠNG ỨNG BẮT BUỘC phải đặt hasImage: true, mô tả rõ imageDescription và vẽ imageSvg (hoặc mô tả chính xác để tạo/tìm ảnh) KHỚP TUYỆT ĐỐI VỚI SỐ LIỆU / TÊN ĐỈNH MỚI CỦA ĐỀ TƯƠNG TỰ.
+
+Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(', ')}) với toàn bộ câu hỏi rõ ràng, chi tiết cho từng phần. Trả về định dạng JSON array theo đúng schema.`;
+
+      const validOrigImages = Array.isArray(originalImages)
+        ? originalImages.filter((im: any) => im && im.base64Data && im.mimeType).slice(0, 8)
+        : [];
+      let similarContents: any = userPrompt;
+      if (originalPdfBase64) {
+        similarContents = [
+          { inlineData: { data: originalPdfBase64, mimeType: 'application/pdf' } },
+          { text: userPrompt },
+        ];
+      } else if (validOrigImages.length > 0) {
+        similarContents = [
+          { text: userPrompt },
+          ...validOrigImages.map((im: any) => ({
+            inlineData: { data: im.base64Data, mimeType: im.mimeType },
+          })),
+        ];
+      }
+
+      const response = await callClientGeminiWithFallback(ai, {
+        systemInstruction: systemPrompt,
+        contents: similarContents,
+        responseMimeType: 'application/json',
+        responseSchema: buildSimilarExamSchemaClient({
+          hasPart1: parsedOrig.hasPart1,
+          hasPart2: parsedOrig.hasPart2,
+          hasPart3: parsedOrig.hasPart3,
+          hasPart4: parsedOrig.hasPart4,
+        }),
+        preferredModel: 'gemini-2.5-flash',
+      });
+
+      const rawData = safeParseJsonText(response.text || '[]', []);
+      const listData = Array.isArray(rawData) ? rawData : [rawData];
+
+      // Đảm bảo luôn trả về đúng số lượng mã đề yêu cầu và mỗi đề có đầy đủ câu hỏi rõ ràng
+      const finalExams = examCodes.map((targetCode, idx) => {
+        const rawItem = listData[idx] || listData[0] || {};
+        const normalizedItem = normalizeAndEnsureSimilarExamQuestions(
+          { ...rawItem, examCode: targetCode },
+          String(originalExamText),
+          targetCode,
+          idx,
+          {
+            examTitle,
+            subject,
+            grade,
+            durationMinutes: duration,
+            schoolName: school,
+            academicYear: year,
+          }
+        );
+
+        if (normalizedItem?.part4?.questions && Array.isArray(normalizedItem.part4.questions)) {
+          normalizedItem.part4.questions.forEach((eq: any) => {
+            if (isAnswerWithDiagram(eq, subject) && (!eq.answerImageSvg || !eq.answerImageSvg.includes('<svg'))) {
+              eq.answerImageSvg = generateSvgForQuestion(
+                `${eq.questionText || ''} ${eq.detailedSolution || ''} ${(eq.guideSteps || []).map((s: any) => s.stepText).join(' ')}`,
+                eq.answerImageDescription || eq.imageDescription || '',
+                subject,
+                grade
+              );
+              eq.answerImageDescription = eq.answerImageDescription || `Hình vẽ đáp án Câu ${eq.questionNumber}`;
+            }
+          });
+        }
+        return sanitizeExamObject(normalizedItem);
+      });
+
+      const repairedExams = await Promise.all(
+        finalExams.map((ex: any) =>
+          repairExamDiagramsUsingCaller(
+            ex,
+            subject,
+            grade,
+            async (opts) => {
+              const r = await callClientGeminiWithFallback(ai, {
+                systemInstruction: opts.systemInstruction,
+                contents: opts.contents,
+                responseMimeType: 'application/json',
+                responseSchema: opts.responseSchema,
+                preferredModel: 'gemini-3.1-pro-preview',
+              });
+              return safeParseJsonText(r.text || '[]', []);
+            },
+            async (opts) => {
+              const r = await generateGoogleEducationalImage(ai, opts);
+              return r.ok ? r.dataUrl || null : null;
+            }
+          )
+        )
+      );
+
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          success: true,
+          data: repairedExams.map((ex: any) => sanitizeExamObject(ex)),
+        },
+      };
+    }
+
+    // 11. Parse Curriculum File (/api/parse-curriculum-file)
+    if (endpoint.includes('/api/parse-curriculum-file')) {
+      const { fileText, fileName, subject, grade } = body || {};
+      if (!fileText || String(fileText).trim().length === 0) {
+        return { ok: false, status: 400, error: 'Nội dung file rỗng' };
+      }
+      const response = await callClientGeminiWithFallback(ai, {
+        systemInstruction: `Bạn là trợ lí chuyên gia giáo dục của Bộ GD&ĐT Việt Nam theo Chương trình GDPT 2018 (CV 7991/BGDĐT-GDTrH). Trích xuất danh sách các Chủ đề (topicName), Bài học / Đơn vị kiến thức (unitName), điểm phân bổ (allocatedScore) và Yêu cầu cần đạt (learningObjectives: recognition, comprehension, application) từ văn bản tài liệu.`,
+        contents: `Tài liệu "${fileName || 'Tài liệu'}" (${subject || ''} ${grade || ''}):\n\n${String(fileText).slice(0, 25000)}`,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              topicName: { type: Type.STRING },
+              unitName: { type: Type.STRING },
+              allocatedScore: { type: Type.NUMBER },
+              learningObjectives: {
+                type: Type.OBJECT,
+                properties: {
+                  recognition: { type: Type.STRING },
+                  comprehension: { type: Type.STRING },
+                  application: { type: Type.STRING },
+                },
+                required: ['recognition', 'comprehension', 'application'],
+              },
+            },
+            required: ['topicName', 'unitName', 'learningObjectives'],
+          },
+        },
+      });
+      const parsedData = safeParseJsonText(response.text || '[]', []);
+      return { ok: true, status: 200, data: { success: true, data: parsedData } };
+    }
+
+    // 12. Analyze Uploaded Matrix (/api/analyze-uploaded-matrix)
+    if (endpoint.includes('/api/analyze-uploaded-matrix')) {
+      const {
+        matrixFile,
+        matrixText = '',
+        specFile,
+        specText = '',
+        referenceFiles = [],
+        referenceText = '',
+      } = body || {};
+
+      if (!matrixFile && (!matrixText || String(matrixText).trim().length < 10)) {
+        return {
+          ok: false,
+          status: 400,
+          error: 'Vui lòng tải lên File Ma trận hoặc dán nội dung bảng Ma trận trước khi phân tích.',
+        };
+      }
+
+      const contents = buildAnalyzeMatrixContents({
+        matrixFile,
+        matrixText,
+        specFile,
+        specText,
+        referenceFiles: Array.isArray(referenceFiles) ? referenceFiles : [],
+        referenceText,
+      });
+
+      const response = await callClientGeminiWithFallback(ai, {
+        systemInstruction: ANALYZE_MATRIX_SYSTEM_PROMPT,
+        contents,
+        responseMimeType: 'application/json',
+        responseSchema: ANALYZE_MATRIX_RESPONSE_SCHEMA,
+        preferredModel: 'gemini-2.5-flash',
+      });
+
+      const parsed = safeParseJsonText(response.text || '{}', {});
+      const normalized = normalizeAnalyzedMatrix(parsed);
+
+      if (!normalized.rows || normalized.rows.length === 0) {
+        return {
+          ok: false,
+          status: 422,
+          error: 'AI chưa bóc tách được hàng kiến thức nào từ Ma trận tải lên. Vui lòng kiểm tra lại file hoặc dán rõ nội dung bảng ma trận.',
+        };
+      }
+
+      return { ok: true, status: 200, data: { success: true, data: normalized } };
+    }
+
+    // 13. Generate Exam from Uploaded Matrix (/api/generate-exam-from-uploaded-matrix)
+    if (endpoint.includes('/api/generate-exam-from-uploaded-matrix')) {
+      const {
+        analysis,
+        config,
+        matrixFile,
+        matrixText = '',
+        specFile,
+        specText = '',
+        referenceFiles = [],
+        referenceText = '',
+      } = body || {};
+
+      if (!analysis || !Array.isArray(analysis.rows) || analysis.rows.length === 0) {
+        return { ok: false, status: 400, error: 'Chưa có dữ liệu ma trận đã phân tích để tạo đề.' };
+      }
+
+      const blueprint = buildMatrixSlotBlueprint(analysis);
+      if (!blueprint.hasMC && !blueprint.hasTF && !blueprint.hasSA && !blueprint.hasES) {
+        return { ok: false, status: 400, error: 'Ma trận hiện tại đang có tổng số câu = 0.' };
+      }
+
+      const countExams = Math.min(4, Math.max(1, Number(config?.numberOfExams) || 1));
+      const rawCodes = String(config?.examCodes || '101, 102, 103, 104')
+        .split(/[,;\s]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const examCodes = Array.from({ length: countExams }, (_, i) => rawCodes[i] || `${101 + i}`);
+
+      const schema = buildDynamicUploadedExamSchema({
+        hasMC: blueprint.hasMC,
+        hasTF: blueprint.hasTF,
+        hasSA: blueprint.hasSA,
+        hasES: blueprint.hasES,
+      });
+      const systemInstruction = buildGenerateFromUploadedMatrixSystemPrompt(config, analysis);
+
+      const exams = await Promise.all(
+        examCodes.map(async (code, idx) => {
+          const contents = buildGenerateExamFromMatrixContents({
+            analysis,
+            config,
+            matrixFile,
+            matrixText,
+            specFile,
+            specText,
+            referenceFiles: Array.isArray(referenceFiles) ? referenceFiles : [],
+            referenceText,
+            examCode: code,
+            variantIndex: idx,
+          });
+
+          const response = await callClientGeminiWithFallback(ai, {
+            systemInstruction,
+            contents,
+            responseMimeType: 'application/json',
+            responseSchema: schema,
+            preferredModel: 'gemini-3.1-pro-preview',
+          });
+
+          const parsed = safeParseJsonText(response.text || '{}', {});
+          const finalized = finalizeGeneratedMatrixExam(parsed, analysis, config, code);
+          if (config?.generateDiagrams !== false) {
+            return sanitizeExamObject(
+              await repairExamDiagramsUsingCaller(
+                finalized,
+                config?.subject || '',
+                config?.grade || '',
+                async (opts) => {
+                  const r = await callClientGeminiWithFallback(ai, {
+                    systemInstruction: opts.systemInstruction,
+                    contents: opts.contents,
+                    responseMimeType: 'application/json',
+                    responseSchema: opts.responseSchema,
+                    preferredModel: 'gemini-3.1-pro-preview',
+                  });
+                  return safeParseJsonText(r.text || '[]', []);
+                },
+                async (opts) => {
+                  const r = await generateGoogleEducationalImage(ai, opts);
+                  return r.ok ? r.dataUrl || null : null;
+                }
+              )
+            );
+          }
+          return finalized;
+        })
+      );
+
+      return { ok: true, status: 200, data: { success: true, data: exams } };
+    }
+
+    // 14. Search educational images on Wikimedia Commons
+    if (endpoint.includes('/api/search-educational-images')) {
+      const { query = '', questionText = '', subject = '' } = body || {};
+      const searchQuery = String(query || '').trim();
+      const qContext = String(questionText || '').trim();
+      let englishQuery = searchQuery;
+      try {
+        const resp = await callClientGeminiWithFallback(ai, {
+          systemInstruction:
+            'Convert the Vietnamese school exam question or search keyword into concise English scientific keywords (3-6 words) for Wikimedia Commons image search. Return ONLY the English search query string.',
+          contents: `Môn: ${subject}\nTừ khóa: ${searchQuery}\nCâu hỏi: ${qContext.slice(0, 500)}`,
+          preferredModel: 'gemini-3.1-pro-preview',
+        });
+        if (resp?.text && resp.text.trim().length > 2) {
+          englishQuery = resp.text.trim().replace(/^["']|["']$/g, '');
+        }
+      } catch (_) {}
+
+      let results = await searchWikimediaCommonsImages(englishQuery || searchQuery, 8);
+      if (results.length === 0 && searchQuery && englishQuery !== searchQuery) {
+        results = await searchWikimediaCommonsImages(searchQuery, 8);
+      }
+      return {
+        ok: true,
+        status: 200,
+        data: { success: true, queryUsed: englishQuery || searchQuery, data: results },
+      };
+    }
+
+    // 15. Generate educational raster image using Google AI Image with Wikimedia Commons fallback
+    if (endpoint.includes('/api/generate-question-image')) {
+      const { prompt = '', questionText = '', subject = '', grade = '' } = body || {};
+      const targetPrompt = String(prompt || questionText || '').trim();
+      if (!targetPrompt) {
+        return { ok: false, status: 400, error: 'Vui lòng nhập mô tả hình ảnh hoặc nội dung câu hỏi.' };
+      }
+
+      const genRes = await generateGoogleEducationalImage(ai, {
+        prompt: targetPrompt,
+        questionText,
+        subject,
+        grade,
+      });
+
+      if (genRes.ok && genRes.dataUrl) {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            success: true,
+            mode: 'ai_image',
+            imageUrl: genRes.dataUrl,
+            modelUsed: genRes.modelUsed,
+          },
+        };
+      }
+
+      let englishQuery = targetPrompt.slice(0, 80);
+      try {
+        const qResp = await callClientGeminiWithFallback(ai, {
+          systemInstruction:
+            'Convert the Vietnamese school exam prompt or question into concise English scientific keywords (3-6 words) for Wikimedia Commons image search. Return ONLY the English search query string.',
+          contents: `Môn: ${subject}\nMô tả: ${targetPrompt}\nCâu hỏi: ${String(questionText || '').slice(0, 400)}`,
+          preferredModel: 'gemini-3.1-pro-preview',
+        });
+        if (qResp?.text && qResp.text.trim().length > 2) {
+          englishQuery = qResp.text.trim().replace(/^["']|["']$/g, '');
+        }
+      } catch (_) {}
+
+      const webImgs = await searchWikimediaCommonsImages(englishQuery, 6);
+      if (webImgs.length > 0) {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            success: true,
+            mode: 'web_image',
+            imageUrl: webImgs[0].thumbUrl,
+            queryUsed: englishQuery,
+            webResults: webImgs,
+            fallbackNote:
+              'Key Gemini hiện tại chưa bật quota tạo ảnh raster trực tiếp, hệ thống đã tự động tìm ảnh chuẩn khoa học từ Wikimedia Commons.',
+          },
+        };
+      }
+
+      return {
+        ok: false,
+        status: 422,
+        error: genRes.error || 'Chưa tạo được ảnh tự động. Thầy/cô vui lòng thử nút "AI Vẽ SVG" hoặc tab "Tìm ảnh trên mạng".',
+      };
+    }
+
+    return {
+      ok: false,
+      status: 404,
+      error: `Không tìm thấy đường dẫn xử lý cho ${endpoint}.`,
+    };
+  } catch (err: any) {
+    const rawMsg = err?.message || String(err);
+    return {
+      ok: false,
+      status: 500,
+      error: `Lỗi kết nối AI: ${rawMsg}`,
+    };
+  }
+}
+
+export function buildLocalExamAnalysisFallback(rawText: string, fileName: string) {
+  const cleanText = rawText
+    .replace(/\r\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  // Detect subject
+  let detectedSubject = 'Khoa học tự nhiên';
+  const subjectPatterns: Array<[RegExp, string]> = [
+    [/môn\s*[:\-]?\s*toán/i, 'Toán học'],
+    [/môn\s*[:\-]?\s*(khtn|khoa học tự nhiên)/i, 'Khoa học tự nhiên'],
+    [/môn\s*[:\-]?\s*vật\s*l[íý]/i, 'Vật lí'],
+    [/môn\s*[:\-]?\s*hóa\s*học/i, 'Hóa học'],
+    [/môn\s*[:\-]?\s*sinh\s*học/i, 'Sinh học'],
+    [/môn\s*[:\-]?\s*ngữ\s*văn/i, 'Ngữ văn'],
+    [/môn\s*[:\-]?\s*tiếng\s*anh/i, 'Tiếng Anh'],
+    [/môn\s*[:\-]?\s*lịch\s*sử\s*và\s*địa\s*l[íý]/i, 'Lịch sử và Địa lí'],
+    [/môn\s*[:\-]?\s*lịch\s*sử/i, 'Lịch sử'],
+    [/môn\s*[:\-]?\s*địa\s*l[íý]/i, 'Địa lí'],
+    [/môn\s*[:\-]?\s*tin\s*học/i, 'Tin học'],
+    [/môn\s*[:\-]?\s*công\s*nghệ/i, 'Công nghệ'],
+    [/môn\s*[:\-]?\s*gdcd|giáo dục công dân/i, 'Giáo dục công dân'],
+  ];
+  for (const [regex, name] of subjectPatterns) {
+    if (regex.test(cleanText) || regex.test(fileName)) {
+      detectedSubject = name;
+      break;
+    }
+  }
+
+  // Detect grade
+  const gradeMatch =
+    cleanText.match(/(?:lớp|khối)\s*(\d{1,2})/i) || fileName.match(/(?:lop|khoi|khtn|toan|van|anh)[_\-\s]*(\d{1,2})/i);
+  const detectedGrade = gradeMatch ? gradeMatch[1] : '9';
+
+  // Detect duration
+  const durMatch = cleanText.match(/(\d{2,3})\s*phút/i);
+  const detectedDuration = durMatch ? parseInt(durMatch[1], 10) : 90;
+
+  // Count questions
+  const questionMatches = cleanText.match(/(?:^|\n)\s*Câu\s+\d+\s*[.:(\-]/gi) || [];
+  const totalQ = Math.max(1, questionMatches.length);
+  const hasTFSection = /đúng\s*[\-–/]\s*sai|trắc nghiệm đúng sai/i.test(cleanText);
+  const hasSASection = /trả lời ngắn/i.test(cleanText);
+  const hasEssaySection = /tự luận/i.test(cleanText);
+
+  let part1MC = totalQ;
+  let part2TF = 0;
+  let part3SA = 0;
+  let part4Essay = 0;
+
+  if (hasTFSection || hasSASection) {
+    part2TF = hasTFSection ? 4 : 0;
+    part3SA = hasSASection ? 4 : 0;
+    part4Essay = hasEssaySection ? 2 : 0;
+    part1MC = Math.max(1, totalQ - part2TF - part3SA - part4Essay);
+  } else if (hasEssaySection) {
+    part4Essay = Math.min(4, Math.max(1, Math.round(totalQ * 0.15)));
+    part1MC = Math.max(1, totalQ - part4Essay);
+  }
+
+  return {
+    fileName,
+    detectedSubject,
+    detectedGrade,
+    detectedDuration,
+    detectedTitle: 'ĐỀ KIỂM TRA ĐỊNH KÌ',
+    detectedSchool: 'TRƯỜNG THCS / THPT',
+    summary: `Đã trích xuất nội dung đề gốc (${totalQ} câu hỏi, môn ${detectedSubject} lớp ${detectedGrade}, thời gian ${detectedDuration} phút).`,
+    totalEstimatedQuestions: totalQ,
+    partCounts: {
+      part1MC,
+      part2TF,
+      part3SA,
+      part4Essay,
+    },
+    totalEstimatedScore: 10.0,
+    topicsList: [`Nội dung kiến thức môn ${detectedSubject} lớp ${detectedGrade}`],
+    cleanExamText: cleanText,
+  };
+}
+
+function buildSimilarExamSchemaClient(flags?: {
+  hasPart1?: boolean;
+  hasPart2?: boolean;
+  hasPart3?: boolean;
+  hasPart4?: boolean;
+}) {
+  const requiredFields = ['examCode', 'title', 'scoreScale'];
+  if (flags?.hasPart1) requiredFields.push('part1');
+  if (flags?.hasPart2) requiredFields.push('part2');
+  if (flags?.hasPart3) requiredFields.push('part3');
+  if (flags?.hasPart4) requiredFields.push('part4');
+  // Nếu không nhận diện được phần nào cụ thể thì bắt buộc ít nhất part1
+  if (requiredFields.length === 3) {
+    requiredFields.push('part1');
+  }
+
+  return {
+    type: Type.ARRAY,
+    items: {
+      type: Type.OBJECT,
+      properties: {
+        examCode: { type: Type.STRING },
+        title: { type: Type.STRING },
+        subject: { type: Type.STRING },
+        grade: { type: Type.STRING },
+        durationMinutes: { type: Type.INTEGER },
+        academicYear: { type: Type.STRING },
+        schoolName: { type: Type.STRING },
+        departmentName: { type: Type.STRING },
+        scoreScale: {
+          type: Type.OBJECT,
+          properties: {
+            part1Score: { type: Type.NUMBER },
+            part2Score: { type: Type.NUMBER },
+            part3Score: { type: Type.NUMBER },
+            part4Score: { type: Type.NUMBER },
+            totalScore: { type: Type.NUMBER },
+          },
+        },
+        part1: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            instructions: { type: Type.STRING },
+            questions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  questionNumber: { type: Type.INTEGER },
+                  questionText: { type: Type.STRING },
+                  hasImage: { type: Type.BOOLEAN },
+                  imageDescription: { type: Type.STRING },
+                  imageSvg: { type: Type.STRING },
+                  optionA: { type: Type.STRING },
+                  optionB: { type: Type.STRING },
+                  optionC: { type: Type.STRING },
+                  optionD: { type: Type.STRING },
+                  correctAnswer: { type: Type.STRING, enum: ['A', 'B', 'C', 'D'] },
+                  explanation: { type: Type.STRING },
+                  topic: { type: Type.STRING },
+                  level: { type: Type.STRING },
+                },
+                required: ['questionNumber', 'questionText', 'optionA', 'optionB', 'optionC', 'optionD', 'correctAnswer'],
+              },
+            },
+          },
+          required: ['title', 'questions'],
+        },
+        part2: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            instructions: { type: Type.STRING },
+            questions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  questionNumber: { type: Type.INTEGER },
+                  contextText: { type: Type.STRING },
+                  hasImage: { type: Type.BOOLEAN },
+                  imageDescription: { type: Type.STRING },
+                  imageSvg: { type: Type.STRING },
+                  items: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        label: { type: Type.STRING, enum: ['a', 'b', 'c', 'd'] },
+                        text: { type: Type.STRING },
+                        isCorrect: { type: Type.BOOLEAN },
+                        explanation: { type: Type.STRING },
+                      },
+                      required: ['label', 'text', 'isCorrect'],
+                    },
+                  },
+                  topic: { type: Type.STRING },
+                  level: { type: Type.STRING },
+                },
+                required: ['questionNumber', 'contextText', 'items'],
+              },
+            },
+          },
+          required: ['title', 'questions'],
+        },
+        part3: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            instructions: { type: Type.STRING },
+            questions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  questionNumber: { type: Type.INTEGER },
+                  questionText: { type: Type.STRING },
+                  hasImage: { type: Type.BOOLEAN },
+                  imageDescription: { type: Type.STRING },
+                  imageSvg: { type: Type.STRING },
+                  correctAnswer: { type: Type.STRING },
+                  explanation: { type: Type.STRING },
+                  topic: { type: Type.STRING },
+                  level: { type: Type.STRING },
+                },
+                required: ['questionNumber', 'questionText', 'correctAnswer'],
+              },
+            },
+          },
+          required: ['title', 'questions'],
+        },
+        part4: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            instructions: { type: Type.STRING },
+            questions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  questionNumber: { type: Type.INTEGER },
+                  points: { type: Type.NUMBER },
+                  questionText: { type: Type.STRING },
+                  hasImage: { type: Type.BOOLEAN },
+                  imageDescription: { type: Type.STRING },
+                  imageSvg: { type: Type.STRING },
+                  answerImageSvg: { type: Type.STRING },
+                  answerImageDescription: { type: Type.STRING },
+                  detailedSolution: { type: Type.STRING },
+                  guideSteps: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        stepText: { type: Type.STRING },
+                        points: { type: Type.NUMBER },
+                      },
+                      required: ['stepText', 'points'],
+                    },
+                  },
+                  topic: { type: Type.STRING },
+                  level: { type: Type.STRING },
+                },
+                required: ['questionNumber', 'points', 'questionText', 'detailedSolution', 'guideSteps'],
+              },
+            },
+          },
+          required: ['title', 'questions'],
+        },
+      },
+      required: requiredFields,
+    },
+  };
+}
+
+

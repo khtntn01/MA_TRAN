@@ -1,0 +1,548 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.IO.Compression;
+using System.Reflection;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace PhanMemTaoMaTranSetup
+{
+    static class InstallerProgram
+    {
+        public const string AppVersion = "1.2.0";
+        public const string AppTitle = "Phần mềm Tạo Ma trận, Bản đặc tả & Đề kiểm tra";
+        public const string ResourceName = "PhanMemTaoMaTran.payload.zip";
+        public const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\PhanMemTaoMaTran";
+
+        [STAThread]
+        static void Main(string[] args)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            string silentDir = null;
+            bool silent = false;
+            foreach (string arg in args)
+            {
+                if (string.Equals(arg, "/S", StringComparison.OrdinalIgnoreCase))
+                {
+                    silent = true;
+                }
+                else if (arg.StartsWith("/D=", StringComparison.OrdinalIgnoreCase))
+                {
+                    silentDir = arg.Substring(3).Trim('"');
+                }
+            }
+
+            if (silent)
+            {
+                string target = string.IsNullOrEmpty(silentDir) ? GetDefaultInstallDir() : silentDir;
+                InstallFiles(target, false, false, null);
+                return;
+            }
+
+            Application.Run(new SetupForm());
+        }
+
+        public static string GetDefaultInstallDir()
+        {
+            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            return Path.Combine(localApp, "PhanMemTaoMaTran");
+        }
+
+        public static void InstallFiles(
+            string installDir,
+            bool createDesktopShortcut,
+            bool createStartMenuShortcut,
+            Action<int, string> onProgress)
+        {
+            StopProcessesInDirectory(installDir);
+            Directory.CreateDirectory(installDir);
+
+            long totalExtractedBytes = 0;
+            Assembly asm = Assembly.GetExecutingAssembly();
+            using (Stream resStream = asm.GetManifestResourceStream(ResourceName))
+            {
+                if (resStream == null)
+                {
+                    throw new InvalidOperationException("Khong tim thay goi du lieu cai dat ben trong file setup.");
+                }
+
+                using (ZipArchive archive = new ZipArchive(resStream, ZipArchiveMode.Read))
+                {
+                    int total = archive.Entries.Count;
+                    int count = 0;
+
+                    foreach (ZipArchiveEntry entry in archive.Entries)
+                    {
+                        count++;
+                        string relPath = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+                        string destPath = Path.GetFullPath(Path.Combine(installDir, relPath));
+                        string rootFull = Path.GetFullPath(installDir);
+
+                        if (!destPath.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        if (string.IsNullOrEmpty(entry.Name))
+                        {
+                            Directory.CreateDirectory(destPath);
+                        }
+                        else
+                        {
+                            // Bao toan du lieu nguoi dung & .env khi cai de/nang cap
+                            bool isUserProtected =
+                                relPath.StartsWith("data" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(relPath, ".env", StringComparison.OrdinalIgnoreCase);
+                            if (isUserProtected && File.Exists(destPath))
+                            {
+                                continue;
+                            }
+
+                            string parent = Path.GetDirectoryName(destPath);
+                            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+
+                            using (Stream inStream = entry.Open())
+                            using (FileStream outStream = File.Create(destPath))
+                            {
+                                inStream.CopyTo(outStream);
+                            }
+                            totalExtractedBytes += entry.Length;
+                        }
+
+                        if (onProgress != null && (count % 15 == 0 || count == total))
+                        {
+                            int pct = Math.Min(95, Math.Max(1, (int)((count * 95L) / Math.Max(1, total))));
+                            onProgress(pct, "Đang cài đặt: " + entry.Name);
+                        }
+                    }
+                }
+            }
+
+            if (onProgress != null) onProgress(97, "Đang tạo lối tắt và đăng ký hệ thống...");
+
+            string mainExe = Path.Combine(installDir, "PhanMemTaoMaTran.exe");
+            string guideTxt = Path.Combine(installDir, "HUONG_DAN_SU_DUNG.txt");
+            string uninstallExe = Path.Combine(installDir, "Uninstall.exe");
+
+            if (createDesktopShortcut && File.Exists(mainExe))
+            {
+                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                CreateShortcut(
+                    Path.Combine(desktop, "Phần mềm Tạo Ma trận.lnk"),
+                    mainExe,
+                    installDir,
+                    "Phần mềm Tạo Ma trận, Bản đặc tả & Đề kiểm tra (CT GDPT 2018)",
+                    mainExe + ",0"
+                );
+            }
+
+            if (createStartMenuShortcut && File.Exists(mainExe))
+            {
+                string programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+                string startFolder = Path.Combine(programs, "Phần mềm Tạo Ma trận");
+                Directory.CreateDirectory(startFolder);
+
+                CreateShortcut(
+                    Path.Combine(startFolder, "Phần mềm Tạo Ma trận.lnk"),
+                    mainExe,
+                    installDir,
+                    "Mở Phần mềm Tạo Ma trận & Đề kiểm tra",
+                    mainExe + ",0"
+                );
+
+                if (File.Exists(guideTxt))
+                {
+                    CreateShortcut(
+                        Path.Combine(startFolder, "Hướng dẫn sử dụng.lnk"),
+                        guideTxt,
+                        installDir,
+                        "Hướng dẫn sử dụng phần mềm",
+                        null
+                    );
+                }
+
+                if (File.Exists(uninstallExe))
+                {
+                    CreateShortcut(
+                        Path.Combine(startFolder, "Gỡ cài đặt Phần mềm.lnk"),
+                        uninstallExe,
+                        installDir,
+                        "Gỡ cài đặt Phần mềm Tạo Ma trận",
+                        uninstallExe + ",0"
+                    );
+                }
+            }
+
+            RegisterUninstallEntry(installDir, mainExe, uninstallExe, totalExtractedBytes);
+            if (onProgress != null) onProgress(100, "Cài đặt hoàn tất!");
+        }
+
+        private static void RegisterUninstallEntry(string installDir, string mainExe, string uninstallExe, long sizeBytes)
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(UninstallRegKey))
+                {
+                    if (key == null) return;
+                    key.SetValue("DisplayName", AppTitle);
+                    key.SetValue("DisplayVersion", AppVersion);
+                    key.SetValue("Publisher", "Phần mềm Tạo Ma trận GDPT 2018");
+                    key.SetValue("InstallLocation", installDir);
+                    key.SetValue("DisplayIcon", mainExe + ",0");
+                    key.SetValue("UninstallString", "\"" + uninstallExe + "\"");
+                    key.SetValue("QuietUninstallString", "\"" + uninstallExe + "\" /S");
+                    key.SetValue("EstimatedSize", (int)Math.Max(1024, sizeBytes / 1024), RegistryValueKind.DWord);
+                    key.SetValue("NoModify", 1, RegistryValueKind.DWord);
+                    key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+                }
+            }
+            catch { }
+        }
+
+        private static void CreateShortcut(string shortcutPath, string targetPath, string workingDir, string description, string iconLocation)
+        {
+            try
+            {
+                Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+                if (shellType == null) return;
+                object shell = Activator.CreateInstance(shellType);
+                object shortcut = shellType.InvokeMember(
+                    "CreateShortcut",
+                    BindingFlags.InvokeMethod,
+                    null,
+                    shell,
+                    new object[] { shortcutPath }
+                );
+                Type scType = shortcut.GetType();
+                scType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, shortcut, new object[] { targetPath });
+                scType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, shortcut, new object[] { workingDir });
+                if (!string.IsNullOrEmpty(description))
+                {
+                    scType.InvokeMember("Description", BindingFlags.SetProperty, null, shortcut, new object[] { description });
+                }
+                if (!string.IsNullOrEmpty(iconLocation))
+                {
+                    scType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, shortcut, new object[] { iconLocation });
+                }
+                scType.InvokeMember("Save", BindingFlags.InvokeMethod, null, shortcut, null);
+            }
+            catch { }
+        }
+
+        private static void StopProcessesInDirectory(string dir)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+            string normDir = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            string[] names = new string[] { "PhanMemTaoMaTran", "node" };
+            foreach (string n in names)
+            {
+                try
+                {
+                    foreach (Process p in Process.GetProcessesByName(n))
+                    {
+                        try
+                        {
+                            string exePath = p.MainModule != null ? p.MainModule.FileName : "";
+                            if (!string.IsNullOrEmpty(exePath) &&
+                                exePath.StartsWith(normDir, StringComparison.OrdinalIgnoreCase))
+                            {
+                                p.Kill();
+                                p.WaitForExit(3000);
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+            }
+        }
+    }
+
+    class SetupForm : Form
+    {
+        private TextBox _txtPath;
+        private Button _btnBrowse;
+        private CheckBox _chkDesktop;
+        private CheckBox _chkStartMenu;
+        private CheckBox _chkLaunchAfter;
+        private ProgressBar _progress;
+        private Label _lblStatus;
+        private Button _btnInstall;
+        private Button _btnCancel;
+        private bool _isInstalling = false;
+        private bool _isCompleted = false;
+
+        public SetupForm()
+        {
+            this.Text = "Cài đặt Phần mềm Tạo Ma trận & Đề kiểm tra (v" + InstallerProgram.AppVersion + ")";
+            this.FormBorderStyle = FormBorderStyle.FixedDialog;
+            this.MaximizeBox = false;
+            this.StartPosition = FormStartPosition.CenterScreen;
+            this.ClientSize = new Size(560, 410);
+            this.BackColor = Color.White;
+            this.Font = new Font("Segoe UI", 9.5f);
+
+            Icon appIcon = null;
+            try { appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+            if (appIcon != null) this.Icon = appIcon;
+
+            // Header panel
+            Panel header = new Panel();
+            header.Dock = DockStyle.Top;
+            header.Height = 82;
+            header.BackColor = Color.FromArgb(37, 99, 235);
+
+            if (appIcon != null)
+            {
+                PictureBox pic = new PictureBox();
+                pic.Image = appIcon.ToBitmap();
+                pic.SizeMode = PictureBoxSizeMode.Zoom;
+                pic.Location = new Point(20, 17);
+                pic.Size = new Size(48, 48);
+                header.Controls.Add(pic);
+            }
+
+            Label lblHeaderTitle = new Label();
+            lblHeaderTitle.Text = InstallerProgram.AppTitle;
+            lblHeaderTitle.ForeColor = Color.White;
+            lblHeaderTitle.Font = new Font("Segoe UI", 12.5f, FontStyle.Bold);
+            lblHeaderTitle.Location = new Point(80, 16);
+            lblHeaderTitle.Size = new Size(460, 28);
+
+            Label lblHeaderSub = new Label();
+            lblHeaderSub.Text = "Phiên bản " + InstallerProgram.AppVersion + " • Bộ cài đặt trọn gói cho Windows (không cần cài thêm Node.js)";
+            lblHeaderSub.ForeColor = Color.FromArgb(219, 234, 254);
+            lblHeaderSub.Font = new Font("Segoe UI", 9f);
+            lblHeaderSub.Location = new Point(80, 46);
+            lblHeaderSub.Size = new Size(460, 22);
+
+            header.Controls.Add(lblHeaderTitle);
+            header.Controls.Add(lblHeaderSub);
+
+            // Summary box
+            Label lblInfo = new Label();
+            lblInfo.Text =
+                "• Chạy cửa sổ ứng dụng độc lập, hỗ trợ trình chiếu F11 & phóng to 100% / 115% / 130%.\r\n" +
+                "• Tích hợp sẵn máy chủ đọc PDF Sách giáo khoa (tối đa 300MB), tạo Ma trận & Đề kiểm tra.\r\n" +
+                "• Không cần quyền Quản trị viên (Admin); dữ liệu cũ được giữ nguyên khi cài nâng cấp.";
+            lblInfo.BackColor = Color.FromArgb(248, 250, 252);
+            lblInfo.BorderStyle = BorderStyle.FixedSingle;
+            lblInfo.Padding = new Padding(10, 8, 10, 8);
+            lblInfo.Location = new Point(22, 98);
+            lblInfo.Size = new Size(516, 72);
+
+            // Install path
+            Label lblDir = new Label();
+            lblDir.Text = "Thư mục cài đặt:";
+            lblDir.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            lblDir.Location = new Point(22, 184);
+            lblDir.Size = new Size(200, 22);
+
+            _txtPath = new TextBox();
+            _txtPath.Text = InstallerProgram.GetDefaultInstallDir();
+            _txtPath.Location = new Point(22, 208);
+            _txtPath.Size = new Size(416, 26);
+
+            _btnBrowse = new Button();
+            _btnBrowse.Text = "Chọn...";
+            _btnBrowse.Location = new Point(446, 207);
+            _btnBrowse.Size = new Size(92, 27);
+            _btnBrowse.Click += OnBrowseClick;
+
+            // Checkboxes
+            _chkDesktop = new CheckBox();
+            _chkDesktop.Text = "Tạo biểu tượng ngoài màn hình chính (Desktop)";
+            _chkDesktop.Checked = true;
+            _chkDesktop.Location = new Point(24, 246);
+            _chkDesktop.Size = new Size(420, 24);
+
+            _chkStartMenu = new CheckBox();
+            _chkStartMenu.Text = "Tạo lối tắt trong Start Menu (kèm Hướng dẫn & Gỡ cài đặt)";
+            _chkStartMenu.Checked = true;
+            _chkStartMenu.Location = new Point(24, 272);
+            _chkStartMenu.Size = new Size(460, 24);
+
+            _chkLaunchAfter = new CheckBox();
+            _chkLaunchAfter.Text = "Mở phần mềm ngay sau khi cài đặt xong";
+            _chkLaunchAfter.Checked = true;
+            _chkLaunchAfter.Location = new Point(24, 298);
+            _chkLaunchAfter.Size = new Size(420, 24);
+
+            // Progress
+            _lblStatus = new Label();
+            _lblStatus.Text = "Sẵn sàng cài đặt.";
+            _lblStatus.ForeColor = Color.FromArgb(71, 85, 105);
+            _lblStatus.Location = new Point(22, 326);
+            _lblStatus.Size = new Size(516, 20);
+
+            _progress = new ProgressBar();
+            _progress.Location = new Point(22, 348);
+            _progress.Size = new Size(516, 12);
+            _progress.Minimum = 0;
+            _progress.Maximum = 100;
+
+            // Buttons
+            _btnInstall = new Button();
+            _btnInstall.Text = "Cài đặt ngay";
+            _btnInstall.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            _btnInstall.BackColor = Color.FromArgb(37, 99, 235);
+            _btnInstall.ForeColor = Color.White;
+            _btnInstall.FlatStyle = FlatStyle.Flat;
+            _btnInstall.Location = new Point(316, 368);
+            _btnInstall.Size = new Size(122, 32);
+            _btnInstall.Click += OnInstallClick;
+
+            _btnCancel = new Button();
+            _btnCancel.Text = "Đóng";
+            _btnCancel.Location = new Point(448, 368);
+            _btnCancel.Size = new Size(90, 32);
+            _btnCancel.Click += delegate { if (!_isInstalling) this.Close(); };
+
+            this.Controls.Add(header);
+            this.Controls.Add(lblInfo);
+            this.Controls.Add(lblDir);
+            this.Controls.Add(_txtPath);
+            this.Controls.Add(_btnBrowse);
+            this.Controls.Add(_chkDesktop);
+            this.Controls.Add(_chkStartMenu);
+            this.Controls.Add(_chkLaunchAfter);
+            this.Controls.Add(_lblStatus);
+            this.Controls.Add(_progress);
+            this.Controls.Add(_btnInstall);
+            this.Controls.Add(_btnCancel);
+            this.AcceptButton = _btnInstall;
+        }
+
+        private void OnBrowseClick(object sender, EventArgs e)
+        {
+            using (FolderBrowserDialog fbd = new FolderBrowserDialog())
+            {
+                fbd.Description = "Chọn thư mục cài đặt Phần mềm Tạo Ma trận:";
+                fbd.SelectedPath = _txtPath.Text;
+                if (fbd.ShowDialog() == DialogResult.OK)
+                {
+                    string selected = fbd.SelectedPath;
+                    if (!selected.EndsWith("PhanMemTaoMaTran", StringComparison.OrdinalIgnoreCase))
+                    {
+                        selected = Path.Combine(selected, "PhanMemTaoMaTran");
+                    }
+                    _txtPath.Text = selected;
+                }
+            }
+        }
+
+        private void OnInstallClick(object sender, EventArgs e)
+        {
+            if (_isCompleted)
+            {
+                if (_chkLaunchAfter.Checked)
+                {
+                    LaunchInstalledApp(_txtPath.Text.Trim());
+                }
+                this.Close();
+                return;
+            }
+
+            if (_isInstalling) return;
+
+            string targetDir = _txtPath.Text.Trim();
+            if (string.IsNullOrEmpty(targetDir))
+            {
+                MessageBox.Show("Vui lòng chọn thư mục cài đặt hợp lệ.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            bool desktop = _chkDesktop.Checked;
+            bool startMenu = _chkStartMenu.Checked;
+
+            _isInstalling = true;
+            _btnInstall.Enabled = false;
+            _btnCancel.Enabled = false;
+            _btnBrowse.Enabled = false;
+            _txtPath.Enabled = false;
+            _chkDesktop.Enabled = false;
+            _chkStartMenu.Enabled = false;
+            _lblStatus.Text = "Đang chuẩn bị cài đặt...";
+
+            Thread worker = new Thread(delegate()
+            {
+                try
+                {
+                    InstallerProgram.InstallFiles(targetDir, desktop, startMenu, delegate(int pct, string msg)
+                    {
+                        try
+                        {
+                            this.BeginInvoke((MethodInvoker)delegate
+                            {
+                                _progress.Value = Math.Max(0, Math.Min(100, pct));
+                                _lblStatus.Text = msg;
+                            });
+                        }
+                        catch { }
+                    });
+
+                    this.BeginInvoke((MethodInvoker)delegate
+                    {
+                        _isInstalling = false;
+                        _isCompleted = true;
+                        _progress.Value = 100;
+                        _lblStatus.Text = "Cài đặt thành công vào: " + targetDir;
+                        _lblStatus.ForeColor = Color.FromArgb(22, 163, 74);
+                        _btnInstall.Text = "Hoàn tất";
+                        _btnInstall.BackColor = Color.FromArgb(22, 163, 74);
+                        _btnInstall.Enabled = true;
+                        _btnCancel.Enabled = true;
+                    });
+                }
+                catch (Exception ex)
+                {
+                    this.BeginInvoke((MethodInvoker)delegate
+                    {
+                        _isInstalling = false;
+                        _btnInstall.Enabled = true;
+                        _btnCancel.Enabled = true;
+                        _btnBrowse.Enabled = true;
+                        _txtPath.Enabled = true;
+                        _chkDesktop.Enabled = true;
+                        _chkStartMenu.Enabled = true;
+                        _lblStatus.Text = "Lỗi cài đặt: " + ex.Message;
+                        _lblStatus.ForeColor = Color.FromArgb(220, 38, 38);
+                        MessageBox.Show("Không thể cài đặt phần mềm.\nChi tiết: " + ex.Message, "Lỗi cài đặt", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    });
+                }
+            });
+            worker.IsBackground = true;
+            worker.Start();
+        }
+
+        private void LaunchInstalledApp(string installDir)
+        {
+            try
+            {
+                string exe = Path.Combine(installDir, "PhanMemTaoMaTran.exe");
+                if (File.Exists(exe))
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo(exe);
+                    psi.WorkingDirectory = installDir;
+                    Process.Start(psi);
+                }
+            }
+            catch { }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (_isInstalling)
+            {
+                e.Cancel = true;
+                return;
+            }
+            base.OnFormClosing(e);
+        }
+    }
+}

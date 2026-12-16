@@ -1,0 +1,806 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Coffee,
+  Heart,
+  Copy,
+  Check,
+  Sparkles,
+  BookOpen,
+  ShieldCheck,
+  Award,
+  User,
+  Building2,
+  CreditCard,
+  ArrowLeft,
+  RefreshCw,
+  Download,
+  CheckCircle2,
+  AlertCircle,
+  Upload,
+  ExternalLink,
+  Settings2,
+} from 'lucide-react';
+import coffeeQrImg from '../assets/coffee-qr.jpg';
+import { AppMode } from '../types';
+import {
+  APP_VERSION,
+  APP_RELEASE_DATE,
+  APP_CHANGELOG,
+  DEFAULT_GITHUB_REPO,
+  UPDATE_MANIFEST_STORAGE_KEY,
+  compareVersions,
+  normalizeRemoteManifest,
+  parseGitHubRepoSlug,
+} from '../version';
+
+interface BuyMeCoffeeViewProps {
+  onNavigateMode?: (mode: AppMode, hash: string) => void;
+}
+
+interface UpdateCheckState {
+  status: 'idle' | 'checking' | 'up_to_date' | 'available' | 'updating' | 'updated' | 'error';
+  currentVersion: string;
+  latestVersion: string;
+  releaseDate: string;
+  notes: string[];
+  downloadUrl?: string;
+  packageZipUrl?: string;
+  webUrl?: string;
+  canAutoApply?: boolean;
+  canWebReload?: boolean;
+  message?: string;
+}
+
+const BANK_ACCOUNT = '8856390841';
+const ACCOUNT_HOLDER = 'BUI HOANG THUAN';
+const BANK_NAME = 'BIDV - PGD Sông Công';
+const TRANSFER_NOTE = 'Moi Bui Hoang Thuan tac gia phan mem tao ma tran va bang dac ta de kiem tra ly cafe';
+
+export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({ onNavigateMode }) => {
+  const [copiedField, setCopiedField] = useState<'stk' | 'note' | null>(null);
+  const [manifestUrl, setManifestUrl] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem(UPDATE_MANIFEST_STORAGE_KEY) || DEFAULT_GITHUB_REPO || '';
+    }
+    return DEFAULT_GITHUB_REPO || '';
+  });
+  const [showUpdateSettings, setShowUpdateSettings] = useState(false);
+  const [updateState, setUpdateState] = useState<UpdateCheckState>({
+    status: 'idle',
+    currentVersion: APP_VERSION,
+    latestVersion: APP_VERSION,
+    releaseDate: APP_RELEASE_DATE,
+    notes: APP_CHANGELOG,
+  });
+  const zipInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    // Tải cấu hình phiên bản thực tế từ backend (nếu đang chạy server Node)
+    fetch('/api/app-version')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data) return;
+        setUpdateState((prev) => ({
+          ...prev,
+          currentVersion: data.version || prev.currentVersion,
+          releaseDate: data.releaseDate || prev.releaseDate,
+          notes: Array.isArray(data.changelog) && data.changelog.length > 0 ? data.changelog : prev.notes,
+        }));
+        if (!localStorage.getItem(UPDATE_MANIFEST_STORAGE_KEY) && data.configuredManifestUrl) {
+          setManifestUrl(data.configuredManifestUrl);
+        }
+      })
+      .catch(() => {
+        // Chạy ở chế độ Web tĩnh hoặc Windows standalone HttpListener
+      });
+  }, []);
+
+  const reloadAppToLatest = () => {
+    const base = window.location.href.split('#')[0].split('?')[0];
+    window.location.replace(`${base}?v=${Date.now()}#moi-ly-cafe`);
+  };
+
+  const applyRemoteZipUpdate = async (zipUrl: string, effectiveManifestUrl: string, targetVer: string) => {
+    setUpdateState((prev) => ({
+      ...prev,
+      status: 'updating',
+      latestVersion: targetVer || prev.latestVersion,
+      message: `Tìm thấy phiên bản mới v${targetVer} trên GitHub — đang tự động tải và cài đặt...`,
+    }));
+
+    const resp = await fetch('/api/apply-update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        packageZipUrl: zipUrl,
+        manifestUrl: effectiveManifestUrl,
+      }),
+    });
+    const payload = await resp.json();
+    if (!resp.ok) {
+      throw new Error(payload?.error || 'Không thể tự động áp dụng bản cập nhật.');
+    }
+    setUpdateState((prev) => ({
+      ...prev,
+      status: 'updated',
+      latestVersion: payload.newVersion || targetVer || prev.latestVersion,
+      message: payload.message || 'Cập nhật thành công! Đang tải lại phần mềm...',
+    }));
+    setTimeout(() => {
+      reloadAppToLatest();
+    }, 1200);
+  };
+
+  const checkGitHubStaticFallback = async (source: string) => {
+    const slug = parseGitHubRepoSlug(source);
+    if (!slug) {
+      const resp = await fetch(`${source}${source.includes('?') ? '&' : '?'}_t=${Date.now()}`);
+      if (!resp.ok) throw new Error(`Không kết nối được tới nguồn cập nhật (HTTP ${resp.status}).`);
+      const m = normalizeRemoteManifest(await resp.json());
+      if (!m) throw new Error('Dữ liệu nguồn cập nhật không đúng định dạng version.json.');
+      return m;
+    }
+
+    let best: ReturnType<typeof normalizeRemoteManifest> = null;
+    try {
+      const rel = await fetch(`https://api.github.com/repos/${slug}/releases/latest?_t=${Date.now()}`);
+      if (rel.ok) best = normalizeRemoteManifest(await rel.json());
+    } catch {}
+
+    for (const branch of ['main', 'master']) {
+      for (const fp of ['public/version.json', 'phien-ban-may-tinh/app/version.json', 'version.json']) {
+        try {
+          const r = await fetch(`https://raw.githubusercontent.com/${slug}/${branch}/${fp}?_t=${Date.now()}`);
+          if (r.ok) {
+            const bm = normalizeRemoteManifest(await r.json());
+            if (bm && (!best || compareVersions(bm.version, best.version) > 0)) {
+              best = {
+                ...bm,
+                downloadUrl: bm.downloadUrl || `https://github.com/${slug}/archive/refs/heads/${branch}.zip`,
+                webUrl: bm.webUrl || `https://github.com/${slug}`,
+              };
+            }
+            if (bm) return best!;
+          }
+        } catch {}
+      }
+    }
+    if (!best) {
+      throw new Error(`Chưa tìm thấy bản phát hành mới tại GitHub "${slug}".`);
+    }
+    return best;
+  };
+
+  const handleCheckUpdate = async (overrideUrl?: string) => {
+    const customInput = (overrideUrl !== undefined ? overrideUrl : manifestUrl).trim();
+    if (overrideUrl !== undefined) {
+      if (customInput) localStorage.setItem(UPDATE_MANIFEST_STORAGE_KEY, customInput);
+      else localStorage.removeItem(UPDATE_MANIFEST_STORAGE_KEY);
+    }
+    const urlToUse = customInput || DEFAULT_GITHUB_REPO;
+
+    setUpdateState((prev) => ({
+      ...prev,
+      status: 'checking',
+      message: 'Đang kiểm tra phiên bản mới từ máy chủ & GitHub của tác giả...',
+    }));
+
+    try {
+      // 1. Kiểm tra xem máy chủ Web hiện tại đã có build mới hơn tab trình duyệt đang mở chưa (/version.json)
+      try {
+        const localWebRes = await fetch(`/version.json?_t=${Date.now()}`, { cache: 'no-store' });
+        if (localWebRes.ok) {
+          const webManifest = normalizeRemoteManifest(await localWebRes.json());
+          if (webManifest && compareVersions(webManifest.version, APP_VERSION) > 0) {
+            setUpdateState((prev) => ({
+              ...prev,
+              status: 'updated',
+              latestVersion: webManifest.version,
+              message: `Máy chủ đã có phiên bản mới v${webManifest.version}! Đang tự động tải lại giao diện mới...`,
+            }));
+            setTimeout(() => reloadAppToLatest(), 900);
+            return;
+          }
+        }
+      } catch {
+        // Tiếp tục kiểm tra qua API hoặc GitHub
+      }
+
+      // 2. Gọi API backend (/api/check-update) — backend tự dùng DEFAULT_GITHUB_REPO / git remote nếu client không gửi link
+      const resp = await fetch('/api/check-update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ manifestUrl: customInput }),
+      });
+
+      const contentType = resp.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const payload = await resp.json();
+        if (!resp.ok) {
+          throw new Error(payload?.error || 'Không thể kiểm tra cập nhật.');
+        }
+
+        // Nếu phát hiện phiên bản mới trên GitHub và có thể tự cài đặt => tự động cập nhật luôn không cần thao tác thêm
+        if (payload.hasUpdate && payload.canAutoApply && payload.packageZipUrl) {
+          try {
+            await applyRemoteZipUpdate(payload.packageZipUrl, urlToUse, payload.latestVersion);
+            return;
+          } catch (autoErr: any) {
+            setUpdateState({
+              status: 'available',
+              currentVersion: payload.currentVersion || APP_VERSION,
+              latestVersion: payload.latestVersion || APP_VERSION,
+              releaseDate: payload.releaseDate || APP_RELEASE_DATE,
+              notes: Array.isArray(payload.notes) ? payload.notes : [],
+              downloadUrl: payload.downloadUrl || '',
+              packageZipUrl: payload.packageZipUrl || '',
+              webUrl: payload.webUrl || '',
+              canAutoApply: Boolean(payload.canAutoApply),
+              canWebReload: false,
+              message: `Đã có phiên bản mới v${payload.latestVersion} nhưng cập nhật tự động bị gián đoạn (${autoErr?.message || 'lỗi mạng'}). Thầy/cô có thể bấm thử lại hoặc tải trực tiếp bên dưới.`,
+            });
+            return;
+          }
+        }
+
+        setUpdateState({
+          status: payload.hasUpdate ? 'available' : 'up_to_date',
+          currentVersion: payload.currentVersion || APP_VERSION,
+          latestVersion: payload.latestVersion || APP_VERSION,
+          releaseDate: payload.releaseDate || APP_RELEASE_DATE,
+          notes: Array.isArray(payload.notes) ? payload.notes : [],
+          downloadUrl: payload.downloadUrl || '',
+          packageZipUrl: payload.packageZipUrl || '',
+          webUrl: payload.webUrl || '',
+          canAutoApply: Boolean(payload.canAutoApply),
+          canWebReload: false,
+          message: payload.message,
+        });
+        return;
+      }
+
+      // 3. Fallback cho môi trường Web tĩnh (Vercel/Netlify/Static host không có Express backend)
+      if (!urlToUse) {
+        setUpdateState({
+          status: 'up_to_date',
+          currentVersion: APP_VERSION,
+          latestVersion: APP_VERSION,
+          releaseDate: APP_RELEASE_DATE,
+          notes: APP_CHANGELOG,
+          message: `Bạn đang dùng phiên bản v${APP_VERSION}. Chưa gắn địa chỉ kho GitHub mặc định của tác giả (DEFAULT_GITHUB_REPO).`,
+        });
+        return;
+      }
+
+      const remoteManifest = await checkGitHubStaticFallback(urlToUse);
+      const hasUpdate = compareVersions(remoteManifest.version, APP_VERSION) > 0;
+      setUpdateState({
+        status: hasUpdate ? 'available' : 'up_to_date',
+        currentVersion: APP_VERSION,
+        latestVersion: remoteManifest.version,
+        releaseDate: remoteManifest.releaseDate || APP_RELEASE_DATE,
+        notes: remoteManifest.notes || [],
+        downloadUrl: remoteManifest.downloadUrl || '',
+        packageZipUrl: remoteManifest.packageZipUrl || '',
+        webUrl: remoteManifest.webUrl || '',
+        canAutoApply: false,
+        canWebReload: false,
+        message: hasUpdate
+          ? `Đã có phiên bản mới v${remoteManifest.version} trên GitHub của tác giả!`
+          : `Bạn đang sử dụng phiên bản mới nhất (v${APP_VERSION}).`,
+      });
+    } catch (error: any) {
+      setUpdateState((prev) => ({
+        ...prev,
+        status: 'error',
+        message: error?.message || 'Có lỗi xảy ra khi kiểm tra phiên bản mới.',
+      }));
+    }
+  };
+
+  const handleApplyUpdate = async () => {
+    if (updateState.canWebReload) {
+      reloadAppToLatest();
+      return;
+    }
+
+    try {
+      await applyRemoteZipUpdate(
+        updateState.packageZipUrl || '',
+        manifestUrl.trim() || DEFAULT_GITHUB_REPO,
+        updateState.latestVersion
+      );
+    } catch (error: any) {
+      setUpdateState((prev) => ({
+        ...prev,
+        status: 'error',
+        message: error?.message || 'Cập nhật thất bại. Vui lòng thử tải trực tiếp bản mới.',
+      }));
+    }
+  };
+
+  const handleZipPackageSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setUpdateState((prev) => ({
+      ...prev,
+      status: 'updating',
+      message: `Đang giải nén và cập nhật từ gói "${file.name}"...`,
+    }));
+
+    try {
+      const resp = await fetch('/api/apply-update-zip', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/zip',
+          'X-File-Name': encodeURIComponent(file.name),
+        },
+        body: file,
+      });
+      const contentType = resp.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error(
+          'Môi trường Web tĩnh hiện tại không hỗ trợ giải nén gói .zip trực tiếp. Thầy/cô vui lòng tải gói mới về máy hoặc chạy qua trình khởi chạy server.'
+        );
+      }
+      const payload = await resp.json();
+      if (!resp.ok) {
+        throw new Error(payload?.error || 'Không thể cài đặt từ tệp .zip này.');
+      }
+
+      setUpdateState((prev) => ({
+        ...prev,
+        status: 'updated',
+        latestVersion: payload.newVersion || prev.latestVersion,
+        message: payload.message || 'Đã cập nhật gói mới thành công! Đang tải lại phần mềm...',
+      }));
+      setTimeout(() => {
+        reloadAppToLatest();
+      }, 1200);
+    } catch (error: any) {
+      setUpdateState((prev) => ({
+        ...prev,
+        status: 'error',
+        message: error?.message || 'Lỗi khi áp dụng gói cập nhật .zip.',
+      }));
+    }
+  };
+
+  const handleCopy = async (text: string, field: 'stk' | 'note') => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedField(field);
+      setTimeout(() => setCopiedField(null), 2500);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      setCopiedField(field);
+      setTimeout(() => setCopiedField(null), 2500);
+    }
+  };
+
+  return (
+    <div className="space-y-6 animate-in fade-in duration-200">
+      {/* Top Hero Banner */}
+      <div className="bg-gradient-to-r from-amber-600 via-orange-600 to-rose-600 rounded-2xl p-6 text-white shadow-md">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div className="w-12 h-12 rounded-xl bg-white/20 backdrop-blur-xs flex items-center justify-center shrink-0">
+              <Coffee className="w-7 h-7 text-amber-100" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-xl font-black tracking-tight">
+                  Giới Thiệu Phần Mềm
+                </h2>
+              </div>
+              <p className="text-xs sm:text-sm text-amber-50 mt-1.5 leading-relaxed max-w-3xl">
+                Cảm ơn thầy/cô đã tin tưởng sử dụng phần mềm trong công tác soạn Ma trận, Bản đặc tả và Đề kiểm tra. Mọi sự động viên, góp ý và những ly cafe tinh thần của thầy/cô là động lực để tác giả tiếp tục nâng cấp công cụ ngày càng hoàn thiện và miễn phí cho cộng đồng nhà giáo.
+              </p>
+            </div>
+          </div>
+
+          {onNavigateMode && (
+            <button
+              type="button"
+              onClick={() => onNavigateMode('matrix_plan', '#ma-tran')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-white/20 hover:bg-white/30 text-white text-xs font-bold rounded-xl border border-white/30 transition-colors cursor-pointer shrink-0 self-start md:self-auto"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Quay lại soạn ma trận</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Main 2-Column Content */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left: Software Introduction */}
+        <div className="lg:col-span-7 space-y-5">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-4">
+            <div className="flex items-center gap-2.5 pb-3 border-b border-slate-100">
+              <div className="w-9 h-9 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
+                <BookOpen className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Giới thiệu về Phần mềm Tạo Ma Trận, Bản Đặc Tả &amp; Đề Kiểm Tra
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Công cụ chuyên dụng hỗ trợ giáo viên THCS &amp; THPT theo Chương trình GDPT 2018
+                </p>
+              </div>
+            </div>
+
+            <div className="text-xs text-slate-700 leading-relaxed space-y-3">
+              <p>
+                <strong>Phần mềm Tạo Ma Trận &amp; Đề Kiểm Tra</strong> được phát triển với mục tiêu giảm tải áp lực giấy tờ, giúp thầy/cô thiết kế trọn vẹn hồ sơ đề kiểm tra định kì nhanh chóng, chính xác và chuẩn mực hành chính nhà trường Việt Nam.
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200/80 space-y-1">
+                  <div className="font-bold text-blue-900 flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-blue-600" />
+                    <span>Đa chế độ thiết kế linh hoạt</span>
+                  </div>
+                  <p className="text-[11px] text-blue-900/80 leading-relaxed">
+                    Hỗ trợ đầy đủ 4 luồng nghiệp vụ: Ma trận CV 7991/BGDĐT (4 dạng thức), Cấu trúc Mẫu TN–TL (4 mức độ, Phân môn), Tạo đề tương tự từ đề gốc, và Tạo đề giữ nguyên 100% ma trận tải lên.
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 space-y-1">
+                  <div className="font-bold text-emerald-900 flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                    <span>Chuẩn SGK &amp; Khóa điểm chủ đề</span>
+                  </div>
+                  <p className="text-[11px] text-emerald-900/80 leading-relaxed">
+                    Khóa chặt nội dung theo đúng môn học, khối lớp CT GDPT 2018; cho phép tải file Sách giáo khoa lớn tới 300MB hoặc gắn link tài liệu; bảo toàn tuyệt đối điểm số từng chủ đề thầy/cô đã nhập.
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-violet-50/70 border border-violet-200/80 space-y-1">
+                  <div className="font-bold text-violet-900 flex items-center gap-1.5">
+                    <Award className="w-4 h-4 text-violet-600" />
+                    <span>Hình vẽ &amp; Đáp án chi tiết</span>
+                  </div>
+                  <p className="text-[11px] text-violet-900/80 leading-relaxed">
+                    Tự động phân tích dữ kiện để vẽ hình SVG chính xác, hỗ trợ tạo ảnh giáo dục bằng Google AI hoặc tìm ảnh trực tiếp từ Wikimedia Commons, kèm lời giải chi tiết &amp; barem chấm từng bước.
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200/80 space-y-1">
+                  <div className="font-bold text-amber-900 flex items-center gap-1.5">
+                    <Heart className="w-4 h-4 text-rose-500" />
+                    <span>Chạy mượt trên cả Web &amp; Windows</span>
+                  </div>
+                  <p className="text-[11px] text-amber-950/80 leading-relaxed">
+                    Xuất file Word (.docx), Excel (.xlsx), In/PDF chỉ với 1 chạm; hỗ trợ chế độ trình chiếu màn hình lớn (Zoom 130%, F11) và đóng gói gọn nhẹ chạy trên trình duyệt Web lẫn ứng dụng Windows (.exe).
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Author Card */}
+            <div className="mt-2 p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-full bg-gradient-to-br from-amber-500 to-orange-600 text-white font-black flex items-center justify-center text-sm shadow-xs shrink-0">
+                  BT
+                </div>
+                <div>
+                  <div className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                    <span>Tác giả phát triển: Bùi Hoàng Thuấn</span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    Trường TH&amp;THCS Bách Quang – Phường Bách Quang
+                  </div>
+                </div>
+              </div>
+              <div className="text-[11px] font-semibold text-amber-800 bg-amber-100/80 px-3 py-1.5 rounded-lg border border-amber-200 self-start sm:self-auto">
+                Phiên bản GDPT 2018 • Web &amp; Windows
+              </div>
+            </div>
+          </div>
+
+          {/* Software Update Card */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-3.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center shrink-0">
+                  <RefreshCw className={`w-4.5 h-4.5 ${updateState.status === 'checking' || updateState.status === 'updating' ? 'animate-spin' : ''}`} />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h4 className="text-sm font-bold text-slate-900">
+                      Kiểm tra &amp; Cập nhật phần mềm
+                    </h4>
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-50 text-sky-800 border border-sky-200">
+                      Phiên bản v{updateState.currentVersion}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Ngày phát hành: {updateState.releaseDate} • Tự động kiểm tra bản mới từ tác giả và nâng cấp giữ nguyên dữ liệu
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap shrink-0">
+                <button
+                  id="btn-check-software-update"
+                  type="button"
+                  disabled={updateState.status === 'checking' || updateState.status === 'updating'}
+                  onClick={() => handleCheckUpdate()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-gradient-to-r from-sky-600 to-blue-700 hover:from-sky-700 hover:to-blue-800 disabled:opacity-60 text-white shadow-xs transition-all cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${updateState.status === 'checking' ? 'animate-spin' : ''}`} />
+                  <span>
+                    {updateState.status === 'checking'
+                      ? 'Đang kiểm tra...'
+                      : updateState.status === 'updating'
+                      ? 'Đang cập nhật...'
+                      : 'Cập nhật phần mềm'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowUpdateSettings((prev) => !prev)}
+                  className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition-colors cursor-pointer"
+                  title="Cấu hình link tác giả hoặc nạp gói .zip cập nhật"
+                >
+                  <Settings2 className="w-3.5 h-3.5" />
+                  <span>Nguồn / Gói .zip</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Update Status Result */}
+            {updateState.status === 'available' && (
+              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 space-y-2.5 text-xs">
+                <div className="flex items-start gap-2 text-emerald-900">
+                  <Sparkles className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-extrabold">
+                      Có phiên bản mới: v{updateState.latestVersion}{' '}
+                      {updateState.releaseDate ? `(${updateState.releaseDate})` : ''}
+                    </div>
+                    {updateState.message && (
+                      <p className="text-[11px] text-emerald-800 mt-0.5">{updateState.message}</p>
+                    )}
+                  </div>
+                </div>
+
+                {updateState.notes && updateState.notes.length > 0 && (
+                  <ul className="list-disc pl-6 space-y-1 text-[11px] text-emerald-900/90">
+                    {updateState.notes.map((n, i) => (
+                      <li key={i}>{n}</li>
+                    ))}
+                  </ul>
+                )}
+
+                <div className="flex items-center gap-2 flex-wrap pt-1">
+                  {(updateState.canAutoApply || updateState.canWebReload) && (
+                    <button
+                      type="button"
+                      onClick={handleApplyUpdate}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>
+                        {updateState.canWebReload
+                          ? `Cập nhật & Tải lại lên v${updateState.latestVersion}`
+                          : `Cài đặt tự động v${updateState.latestVersion}`}
+                      </span>
+                    </button>
+                  )}
+
+                  {(updateState.downloadUrl || updateState.webUrl) && (
+                    <a
+                      href={updateState.downloadUrl || updateState.webUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 cursor-pointer"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Tải bản mới từ tác giả</span>
+                    </a>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {(updateState.status === 'up_to_date' || updateState.status === 'updated') && (
+              <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-start gap-2 text-xs text-emerald-900">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold">{updateState.message}</div>
+                  {updateState.notes && updateState.notes.length > 0 && (
+                    <ul className="list-disc pl-4 mt-1.5 space-y-0.5 text-[11px] text-emerald-800/90">
+                      {updateState.notes.slice(0, 4).map((item, idx) => (
+                        <li key={idx}>{item}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {updateState.status === 'error' && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-start gap-2 text-xs text-rose-800">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>{updateState.message}</span>
+              </div>
+            )}
+
+            {/* Advanced Author Manifest URL / Offline ZIP Updater */}
+            {showUpdateSettings && (
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Link kiểm tra phiên bản từ tác giả (file <code className="text-sky-700">version.json</code> hoặc link GitHub Release):
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="url"
+                      value={manifestUrl}
+                      onChange={(e) => setManifestUrl(e.target.value)}
+                      placeholder="Ví dụ: https://github.com/... hoặc https://ten-mien/version.json"
+                      className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleCheckUpdate(manifestUrl)}
+                      disabled={updateState.status === 'checking' || updateState.status === 'updating'}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white shrink-0 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Lưu &amp; Kiểm tra</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="pt-2.5 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="text-[11px] text-slate-600">
+                    Hoặc nếu đã tải sẵn gói cập nhật <code className="font-semibold text-slate-800">.zip</code> do tác giả gửi về máy:
+                  </div>
+                  <div>
+                    <input
+                      ref={zipInputRef}
+                      type="file"
+                      accept=".zip,application/zip"
+                      onChange={handleZipPackageSelected}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={updateState.status === 'updating'}
+                      onClick={() => zipInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Nạp gói cập nhật (.zip)</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right: Buy Me A Coffee / VietQR Card */}
+        <div className="lg:col-span-5">
+          <div className="bg-white rounded-2xl border-2 border-amber-300 shadow-md overflow-hidden">
+            <div className="px-5 py-4 bg-gradient-to-r from-amber-50 to-orange-50 border-b border-amber-200 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Coffee className="w-5 h-5 text-amber-700" />
+                <h3 className="text-sm font-black text-amber-950 uppercase tracking-wide">
+                  Mời Tác Giả Ly Cafe
+                </h3>
+              </div>
+              <span className="text-[11px] font-bold text-rose-600 flex items-center gap-1">
+                <Heart className="w-3.5 h-3.5 fill-rose-500 text-rose-500" />
+                <span>Ủng hộ tự nguyện</span>
+              </span>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {/* QR Code Image */}
+              <div className="flex flex-col items-center justify-center bg-slate-50 rounded-2xl border border-slate-200 p-4">
+                <img
+                  src={coffeeQrImg}
+                  alt="Mã QR VietQR BIDV - BUI HOANG THUAN - 8856390841"
+                  className="w-64 max-w-full rounded-xl shadow-sm border border-slate-200 bg-white"
+                />
+                <p className="text-[11px] text-slate-500 mt-2.5 text-center">
+                  Mở ứng dụng ngân hàng / MoMo / VNPay và quét mã <strong>VietQR</strong> bên trên
+                </p>
+              </div>
+
+              {/* Account Details */}
+              <div className="bg-amber-50/60 rounded-xl border border-amber-200 p-3.5 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-600 flex items-center gap-1.5">
+                    <User className="w-3.5 h-3.5 text-amber-700" />
+                    <span>Chủ tài khoản:</span>
+                  </span>
+                  <span className="font-black text-slate-900">{ACCOUNT_HOLDER}</span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-600 flex items-center gap-1.5">
+                    <CreditCard className="w-3.5 h-3.5 text-amber-700" />
+                    <span>Số tài khoản:</span>
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono font-black text-sm text-emerald-800 bg-white px-2 py-0.5 rounded border border-emerald-200">
+                      {BANK_ACCOUNT}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(BANK_ACCOUNT, 'stk')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold rounded-lg transition-colors cursor-pointer"
+                      title="Sao chép số tài khoản"
+                    >
+                      {copiedField === 'stk' ? (
+                        <>
+                          <Check className="w-3 h-3" />
+                          <span>Đã chép</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Sao chép</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-600 flex items-center gap-1.5">
+                    <Building2 className="w-3.5 h-3.5 text-amber-700" />
+                    <span>Ngân hàng:</span>
+                  </span>
+                  <span className="font-bold text-slate-800">{BANK_NAME}</span>
+                </div>
+
+                <div className="pt-2 border-t border-amber-200/70 flex items-start justify-between gap-2">
+                  <div className="text-[11px] text-slate-600 leading-relaxed break-words">
+                    <span>Nội dung CK: </span>
+                    <strong className="text-slate-800">{TRANSFER_NOTE}</strong>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(TRANSFER_NOTE, 'note')}
+                    className="inline-flex items-center gap-1 px-2 py-1 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold rounded-md shrink-0 cursor-pointer"
+                  >
+                    {copiedField === 'note' ? (
+                      <>
+                        <Check className="w-3 h-3 text-emerald-600" />
+                        <span>Đã chép</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>Chép nội dung</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <p className="text-[11px] text-center text-slate-500 italic">
+                Xin chân thành cảm ơn tấm lòng và sự đồng hành của quý thầy cô! ❤️
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

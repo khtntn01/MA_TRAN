@@ -1,0 +1,65 @@
+======================================================================
+HƯỚNG DẪN CÀI ĐẶT & SỬ DỤNG TRÊN MÁY TÍNH WINDOWS
+PHẦN MỀM TẠO MA TRẬN, BẢN ĐẶC TẢ & ĐỀ KIỂM TRA (CT GDPT 2018) - v1.2.0
+======================================================================
+
+1. GỬI VÀ CÀI ĐẶT TRÊN MÁY TÍNH KHÁC (KHÔNG CẦN CÀI NODE.JS)
+   - Bạn chỉ cần gửi duy nhất 1 tệp cài đặt:
+     bo-cai-dat\CaiDat_PhanMemTaoMaTran_v1.2.0.exe
+     (có thể gửi qua Zalo, Google Drive, USB, Email...).
+
+   - Trên máy tính người nhận (Windows 10 / Windows 11):
+     Bước 1: Nhấp đúp chuột vào tệp CaiDat_PhanMemTaoMaTran_v1.2.0.exe.
+             (Nếu Windows Defender SmartScreen hiện cảnh báo xanh vì file
+             chưa ký số thương mại, bấm "More info" / "Thông tin thêm"
+             rồi chọn "Run anyway" / "Vẫn chạy").
+     Bước 2: Chọn thư mục cài đặt (mặc định: %LocalAppData%\PhanMemTaoMaTran,
+             KHÔNG cần mật khẩu Quản trị viên / Admin).
+     Bước 3: Bấm "Cài đặt ngay" và chờ vài giây để giải nén xong.
+     Bước 4: Mở phần mềm từ biểu tượng "Phần mềm Tạo Ma trận" trên màn hình
+             chính (Desktop) hoặc trong Start Menu.
+
+   - Nâng cấp / Cài đè: Nếu máy đã cài bản cũ, khi chạy bộ cài bản mới
+     vào cùng thư mục, toàn bộ bài làm, lịch sử và API Key cũ sẽ được
+     giữ nguyên tự động.
+   - Gỡ cài đặt: Vào Windows Settings -> Apps -> Installed apps -> chọn
+     "Phần mềm Tạo Ma trận..." để gỡ, hoặc mở "Gỡ cài đặt Phần mềm"
+     trong Start Menu (có tùy chọn giữ lại hoặc xóa dữ liệu đã lưu).
+
+2. CHẠY TRỰC TIẾP TỪ THƯ MỤC PHÁT TRIỂN (DÀNH CHO TÁC GIẢ)
+   - Nhấp đúp PhanMemTaoMaTran.exe trong thư mục phien-ban-may-tinh\.
+   - Nếu cần đóng gói lại file cài đặt sau khi sửa mã nguồn:
+     Chạy "npm run build" ở thư mục gốc rồi chạy TAO_BO_CAI_DAT.bat.
+
+3. PHÍM TẮT & HỖ TRỢ TRÌNH CHIẾU MÀN HÌNH LỚN
+   - Cửa sổ mở độc lập (1280x820), không thanh địa chỉ trình duyệt.
+   - Nhấn F11 (hoặc nút Toàn màn hình ở góc trên bên phải) để trình
+     chiếu toàn màn hình trên máy chiếu / tivi lớp học.
+   - Bấm nút "100% / 115% / 130%" trên thanh tiêu đề để phóng to chữ và
+     bảng ma trận khi chiếu từ xa.
+
+4. CÁC CHỨC NĂNG CHÍNH
+   - Menu 1 & 3 (Tạo Ma trận & Đề kiểm tra Truyền thống / CV 7991):
+     + Khóa chặt nội dung theo đúng Môn học – Khối lớp – CT GDPT 2018.
+     + Tùy chọn "Dữ liệu Sách giáo khoa (SGK) để AI tham khảo": tải file
+       SGK (.pdf tối đa 300MB, .docx, .txt) hoặc gắn link Google Drive/SGK.
+   - Menu 2 (Tạo Đề Tương Tự từ File Đề Gốc .docx, .pdf):
+     + Hiển thị nguyên bản nội dung & hình ảnh đề gốc, tạo đề tương tự kèm
+       hình ảnh/đồ thị tương ứng.
+   - Menu 4 (Tạo Đề từ Ma trận):
+     + Đọc và giữ nguyên cấu trúc bảng ma trận gốc của giáo viên.
+
+5. MINH BẠCH VỀ KẾT NỐI MẠNG & DỮ LIỆU (OFFLINE vs ONLINE)
+   - Hoạt động NGOẠI TUYẾN (100% Offline):
+     + Mở cửa sổ ứng dụng, tạo/chỉnh sửa Ma trận & Bản đặc tả thủ công.
+     + Đọc nội dung file Word (.docx), Excel (.xlsx), Văn bản (.txt) và
+       PDF có lớp văn bản sẵn.
+     + Lưu trữ dữ liệu cục bộ trên máy tính ("data\browser-profile").
+     + Xuất file Word (.docx), Excel (.xlsx), In ấn / Lưu PDF.
+   - Yêu cầu KẾT NỐI INTERNET & GEMINI API KEY:
+     + Các chức năng AI (Tạo Ma trận, Bản đặc tả, Đề kiểm tra, OCR SGK PDF
+       bản scan, Tạo đề tương tự, Giải tự luận, Vẽ hình/tìm ảnh giáo dục)
+       kết nối tới Google Gemini AI / Wikimedia Commons.
+     + Người dùng nhập Gemini API Key trong mục "Cấu hình API Key" ngay
+       trên giao diện phần mềm (hoặc đặt vào file .env cạnh file .exe).
+======================================================================

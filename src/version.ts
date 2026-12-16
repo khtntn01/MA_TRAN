@@ -1,0 +1,124 @@
+export const APP_VERSION = '1.2.0';
+export const APP_RELEASE_DATE = '2026-12-13';
+export const APP_BUILD_NAME = 'Phiên bản GDPT 2018 • Web & Windows';
+
+/**
+ * Kho lưu trữ GitHub mặc định của tác giả (dạng "owner/repo" hoặc "https://github.com/owner/repo").
+ * Khi được gắn vào đây, người dùng chỉ cần bấm nút "Cập nhật phần mềm" là hệ thống tự kiểm tra
+ * GitHub Releases / nhánh main của tác giả và tự nâng cấp mà không cần gửi link thủ công.
+ */
+export const DEFAULT_GITHUB_REPO = 'khtntn01/MA_TRAN';
+
+export const APP_CHANGELOG: string[] = [
+  'Bổ sung Menu 5. Trợ giúp và Menu 6. Giới thiệu phần mềm / Mời ly cafe.',
+  'Hỗ trợ tải Sách giáo khoa dung lượng lớn (tối đa 300MB) và gắn link Google Drive / SGK.',
+  'Khóa chặt nội dung theo đúng môn học, khối lớp CT GDPT 2018 và bảo toàn tuyệt đối điểm chủ đề người dùng nhập.',
+  'Tối ưu AI vẽ hình SVG, tạo/tìm ảnh khoa học và chế độ trình chiếu màn hình lớn (Zoom 130%, F11).',
+];
+
+export const UPDATE_MANIFEST_STORAGE_KEY = 'matrix_app_update_manifest_url';
+
+export interface UpdateManifest {
+  version: string;
+  releaseDate?: string;
+  notes?: string[];
+  downloadUrl?: string;
+  packageZipUrl?: string;
+  webUrl?: string;
+}
+
+/**
+ * Tách "owner/repo" từ URL GitHub hoặc chuỗi "owner/repo".
+ */
+export function parseGitHubRepoSlug(input: string): string | null {
+  const trimmed = String(input || '').trim();
+  if (!trimmed) return null;
+
+  const urlMatch = trimmed.match(/^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:\/.*)?$/i);
+  if (urlMatch) {
+    return `${urlMatch[1]}/${urlMatch[2]}`;
+  }
+
+  const slugMatch = trimmed.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/);
+  if (slugMatch) {
+    return `${slugMatch[1]}/${slugMatch[2]}`;
+  }
+
+  return null;
+}
+
+/**
+ * So sánh 2 chuỗi phiên bản SemVer (vd: "1.2.0" vs "1.3.0").
+ * Trả về 1 nếu a > b, -1 nếu a < b, 0 nếu bằng nhau.
+ */
+export function compareVersions(a: string, b: string): number {
+  const normalize = (v: string) =>
+    String(v || '0.0.0')
+      .trim()
+      .replace(/^v/i, '')
+      .split('-')[0]
+      .split('.')
+      .map((part) => {
+        const n = parseInt(part, 10);
+        return Number.isFinite(n) && n >= 0 ? n : 0;
+      });
+
+  const pa = normalize(a);
+  const pb = normalize(b);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i++) {
+    const va = pa[i] ?? 0;
+    const vb = pb[i] ?? 0;
+    if (va > vb) return 1;
+    if (va < vb) return -1;
+  }
+  return 0;
+}
+
+/**
+ * Chuẩn hóa JSON trả về từ version.json tùy chỉnh hoặc GitHub Releases API (/releases/latest).
+ */
+export function normalizeRemoteManifest(raw: any): UpdateManifest | null {
+  if (!raw || typeof raw !== 'object') return null;
+
+  // Hỗ trợ định dạng GitHub Releases API (kèm fallback zipball_url khi tác giả không đính kèm file .zip riêng)
+  if (typeof raw.tag_name === 'string' && !raw.version) {
+    const zipAsset = Array.isArray(raw.assets)
+      ? raw.assets.find((a: any) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.zip'))
+      : null;
+    const exeAsset = Array.isArray(raw.assets)
+      ? raw.assets.find((a: any) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.exe'))
+      : null;
+    const bodyLines = typeof raw.body === 'string'
+      ? raw.body
+          .split(/\r?\n/)
+          .map((l: string) => l.replace(/^[-*]\s*/, '').trim())
+          .filter(Boolean)
+          .slice(0, 8)
+      : [];
+
+    return {
+      version: String(raw.tag_name).replace(/^v/i, '').trim(),
+      releaseDate: typeof raw.published_at === 'string' ? raw.published_at.slice(0, 10) : '',
+      notes: bodyLines,
+      downloadUrl: exeAsset?.browser_download_url || raw.html_url || '',
+      packageZipUrl: zipAsset?.browser_download_url || raw.zipball_url || '',
+      webUrl: raw.html_url || '',
+    };
+  }
+
+  if (typeof raw.version !== 'string' || !raw.version.trim()) return null;
+
+  return {
+    version: raw.version.replace(/^v/i, '').trim(),
+    releaseDate: typeof raw.releaseDate === 'string' ? raw.releaseDate : '',
+    notes: Array.isArray(raw.notes)
+      ? raw.notes.map((n: any) => String(n).trim()).filter(Boolean)
+      : typeof raw.notes === 'string'
+      ? raw.notes.split(/\r?\n/).map((s: string) => s.trim()).filter(Boolean)
+      : [],
+    downloadUrl: typeof raw.downloadUrl === 'string' ? raw.downloadUrl.trim() : '',
+    packageZipUrl: typeof raw.packageZipUrl === 'string' ? raw.packageZipUrl.trim() : '',
+    webUrl: typeof raw.webUrl === 'string' ? raw.webUrl.trim() : '',
+  };
+}
