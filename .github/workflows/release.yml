@@ -2,6 +2,8 @@ name: Build & Publish Windows Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
   workflow_dispatch:
@@ -16,42 +18,88 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Check if release already exists for version
+        id: check_ver
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $verObj = Get-Content 'public\version.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+          $ver = ($verObj.version -replace '^v', '').Trim()
+          if (-not $ver) { $ver = '1.2.0' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -match '^v(.+)$') {
+            $ver = $Matches[1]
+          }
+          $tag = "v$ver"
+          echo "version=$ver" >> $env:GITHUB_OUTPUT
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -or $env:GITHUB_REF_TYPE -eq 'tag') {
+            echo "should_release=true" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+
+          $apiUrl = "https://api.github.com/repos/${{ github.repository }}/releases/tags/$tag"
+          try {
+            $headers = @{
+              'User-Agent' = 'GitHub-Actions-Release-Checker'
+              'Authorization' = "Bearer $env:GH_TOKEN"
+              'Accept' = 'application/vnd.github+json'
+            }
+            $existing = Invoke-RestMethod -Uri $apiUrl -Headers $headers -Method Get
+            if ($existing.id) {
+              Write-Host "Release $tag already exists. Skipping build."
+              echo "should_release=false" >> $env:GITHUB_OUTPUT
+            } else {
+              echo "should_release=true" >> $env:GITHUB_OUTPUT
+            }
+          } catch {
+            Write-Host "Release $tag does not exist yet. Proceeding to build and publish."
+            echo "should_release=true" >> $env:GITHUB_OUTPUT
+          }
+
       - name: Setup Node.js 22
+        if: steps.check_ver.outputs.should_release == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
+        if: steps.check_ver.outputs.should_release == 'true'
         run: npm install
 
       - name: Build frontend and server bundle
+        if: steps.check_ver.outputs.should_release == 'true'
         run: npm run build
 
-      - name: Read version and build update zip + Windows installer
+      - name: Build update zip and Windows setup installer
+        if: steps.check_ver.outputs.should_release == 'true'
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $verObj = Get-Content 'public\version.json' -Raw -Encoding UTF8 | ConvertFrom-Json
-          $ver = $verObj.version
-          if (-not $ver) { $ver = '1.2.0' }
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -match '^v(.+)$') {
-            $ver = $Matches[1]
-          }
+          $ver = '${{ steps.check_ver.outputs.version }}'
 
           New-Item -ItemType Directory -Force -Path 'phien-ban-may-tinh\bo-cai-dat' | Out-Null
 
-          # 1. Build lightweight update .zip (~6-7 MB)
+          # 1. Build lightweight update .zip (~2 MB)
           $updStage = 'phien-ban-may-tinh\_upd_stage'
           if (Test-Path $updStage) { Remove-Item $updStage -Recurse -Force }
           New-Item -ItemType Directory -Force -Path $updStage | Out-Null
           Get-ChildItem 'dist' -Force | Where-Object { $_.Name -ne 'server.cjs.map' } | Copy-Item -Destination $updStage -Recurse -Force
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $updZip = (Resolve-Path 'phien-ban-may-tinh\bo-cai-dat').Path + "\PhanMemTaoMaTran-Update-v$ver.zip"
+          if (Test-Path $updZip) { Remove-Item $updZip -Force }
           [System.IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $updStage).Path, $updZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
           Remove-Item $updStage -Recurse -Force
 
-          # 2. Build full standalone Windows Setup .exe
+          # 2. Sync Installer.cs AppVersion with version.json before compiling
+          $instCs = Get-Content 'phien-ban-may-tinh\Installer.cs' -Raw -Encoding UTF8
+          $instCs = $instCs -replace 'public const string AppVersion = "[^"]+";', "public const string AppVersion = `"$ver`";"
+          Set-Content 'phien-ban-may-tinh\Installer.cs' -Value $instCs -Encoding UTF8
+
+          # 3. Build full standalone Windows Setup .exe
           $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
           $fx = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
           & $csc /nologo /target:winexe /win32icon:'phien-ban-may-tinh\app.ico' /out:'phien-ban-may-tinh\PhanMemTaoMaTran.exe' /r:System.Windows.Forms.dll /r:System.Drawing.dll 'phien-ban-may-tinh\Launcher.cs'
@@ -111,13 +159,13 @@ jobs:
 
           Remove-Item $stage -Recurse -Force
           Remove-Item $payloadZip -Force
-          echo "RELEASE_TAG=v$ver" >> $env:GITHUB_ENV
 
-      - name: Upload assets to GitHub Release
+      - name: Publish GitHub Release automatically
+        if: steps.check_ver.outputs.should_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ env.RELEASE_TAG }}
-          name: Phiên bản ${{ env.RELEASE_TAG }}
+          tag_name: ${{ steps.check_ver.outputs.tag }}
+          name: Phiên bản ${{ steps.check_ver.outputs.tag }}
           generate_release_notes: true
           files: |
             phien-ban-may-tinh/bo-cai-dat/PhanMemTaoMaTran-Update-*.zip
