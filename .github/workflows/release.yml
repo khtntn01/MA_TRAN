@@ -68,7 +68,7 @@ jobs:
 
       - name: Install dependencies
         if: steps.check_ver.outputs.should_release == 'true'
-        run: npm install
+        run: npm install --legacy-peer-deps
 
       - name: Build frontend and server bundle
         if: steps.check_ver.outputs.should_release == 'true'
