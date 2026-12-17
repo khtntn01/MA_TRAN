@@ -1,5 +1,5 @@
-export const APP_VERSION = '1.2.0';
-export const APP_RELEASE_DATE = '2026-12-13';
+export const APP_VERSION = '1.2.1';
+export const APP_RELEASE_DATE = '2026-12-17';
 export const APP_BUILD_NAME = 'Phiên bản GDPT 2018 • Web & Windows';
 
 /**
@@ -10,9 +10,9 @@ export const APP_BUILD_NAME = 'Phiên bản GDPT 2018 • Web & Windows';
 export const DEFAULT_GITHUB_REPO = 'khtntn01/MA_TRAN';
 
 export const APP_CHANGELOG: string[] = [
-  'Bổ sung Menu 5. Trợ giúp và Menu 6. Giới thiệu phần mềm / Mời ly cafe.',
+  'Khắc phục triệt để lỗi không tạo biểu tượng lối tắt tiếng Việt ngoài màn hình Desktop & Start Menu khi cài đặt trên Windows.',
+  'Gắn sẵn địa chỉ cập nhật tự động từ GitHub (khtntn01/MA_TRAN) ngay trong bộ cài đặt.',
   'Hỗ trợ tải Sách giáo khoa dung lượng lớn (tối đa 300MB) và gắn link Google Drive / SGK.',
-  'Khóa chặt nội dung theo đúng môn học, khối lớp CT GDPT 2018 và bảo toàn tuyệt đối điểm chủ đề người dùng nhập.',
   'Tối ưu AI vẽ hình SVG, tạo/tìm ảnh khoa học và chế độ trình chiếu màn hình lớn (Zoom 130%, F11).',
 ];
 

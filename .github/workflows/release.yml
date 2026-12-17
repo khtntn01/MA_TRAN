@@ -102,9 +102,9 @@ jobs:
           # 3. Build full standalone Windows Setup .exe
           $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
           $fx = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
-          & $csc /nologo /target:winexe /win32icon:'phien-ban-may-tinh\app.ico' /out:'phien-ban-may-tinh\PhanMemTaoMaTran.exe' /r:System.Windows.Forms.dll /r:System.Drawing.dll 'phien-ban-may-tinh\Launcher.cs'
+          & $csc /nologo /codepage:65001 /target:winexe /win32icon:'phien-ban-may-tinh\app.ico' /out:'phien-ban-may-tinh\PhanMemTaoMaTran.exe' /r:System.Windows.Forms.dll /r:System.Drawing.dll 'phien-ban-may-tinh\Launcher.cs'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $csc /nologo /target:winexe /win32icon:'phien-ban-may-tinh\app.ico' /out:'phien-ban-may-tinh\Uninstall.exe' /r:System.Windows.Forms.dll /r:System.Drawing.dll 'phien-ban-may-tinh\Uninstall.cs'
+          & $csc /nologo /codepage:65001 /target:winexe /win32icon:'phien-ban-may-tinh\app.ico' /out:'phien-ban-may-tinh\Uninstall.exe' /r:System.Windows.Forms.dll /r:System.Drawing.dll 'phien-ban-may-tinh\Uninstall.cs'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $stage = 'phien-ban-may-tinh\installer-stage'
@@ -149,7 +149,7 @@ jobs:
           [System.IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $stage).Path, $payloadZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
 
           $setupExe = "phien-ban-may-tinh\bo-cai-dat\CaiDat_PhanMemTaoMaTran_v$ver.exe"
-          & $csc /nologo /target:winexe /win32icon:'phien-ban-may-tinh\app.ico' `
+          & $csc /nologo /codepage:65001 /target:winexe /win32icon:'phien-ban-may-tinh\app.ico' `
             /out:$setupExe `
             /r:System.Windows.Forms.dll /r:System.Drawing.dll `
             /r:"$fx\System.IO.Compression.dll" /r:"$fx\System.IO.Compression.FileSystem.dll" `

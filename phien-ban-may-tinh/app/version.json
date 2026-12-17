@@ -1,10 +1,10 @@
 {
-  "version": "1.2.0",
-  "releaseDate": "2026-12-13",
+  "version": "1.2.1",
+  "releaseDate": "2026-12-17",
   "notes": [
-    "Bổ sung Menu 5. Trợ giúp và Menu 6. Giới thiệu phần mềm / Mời ly cafe.",
+    "Khắc phục triệt để lỗi không tạo biểu tượng lối tắt tiếng Việt ngoài màn hình Desktop & Start Menu khi cài đặt trên Windows.",
+    "Gắn sẵn địa chỉ cập nhật tự động từ GitHub (khtntn01/MA_TRAN) ngay trong bộ cài đặt.",
     "Hỗ trợ tải Sách giáo khoa dung lượng lớn (tối đa 300MB) và gắn link Google Drive / SGK.",
-    "Khóa chặt nội dung theo đúng môn học, khối lớp CT GDPT 2018 và bảo toàn tuyệt đối điểm chủ đề người dùng nhập.",
     "Tối ưu AI vẽ hình SVG, tạo/tìm ảnh khoa học và chế độ trình chiếu màn hình lớn (Zoom 130%, F11)."
   ],
   "downloadUrl": "https://github.com/khtntn01/MA_TRAN/releases/latest",

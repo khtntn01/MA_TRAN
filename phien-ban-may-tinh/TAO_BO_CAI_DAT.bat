@@ -23,10 +23,10 @@ if not exist "%CSC64%" (
     exit /b 1
 )
 
-"%CSC64%" /nologo /target:winexe /win32icon:"phien-ban-may-tinh\app.ico" /out:"phien-ban-may-tinh\PhanMemTaoMaTran.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "phien-ban-may-tinh\Launcher.cs"
+"%CSC64%" /nologo /codepage:65001 /target:winexe /win32icon:"phien-ban-may-tinh\app.ico" /out:"phien-ban-may-tinh\PhanMemTaoMaTran.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "phien-ban-may-tinh\Launcher.cs"
 if %errorlevel% neq 0 exit /b 1
 
-"%CSC64%" /nologo /target:winexe /win32icon:"phien-ban-may-tinh\app.ico" /out:"phien-ban-may-tinh\Uninstall.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "phien-ban-may-tinh\Uninstall.cs"
+"%CSC64%" /nologo /codepage:65001 /target:winexe /win32icon:"phien-ban-may-tinh\app.ico" /out:"phien-ban-may-tinh\Uninstall.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "phien-ban-may-tinh\Uninstall.cs"
 if %errorlevel% neq 0 exit /b 1
 
 echo [3/4] Chuan bi goi ung dung doc lap va nen payload.zip...
@@ -52,10 +52,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "[System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $false);"
 if %errorlevel% neq 0 exit /b 1
 
-echo [4/4] Bien dich file cai dat CaiDat_PhanMemTaoMaTran_v1.2.0.exe...
+echo [4/4] Bien dich file cai dat CaiDat_PhanMemTaoMaTran.exe...
 if not exist "phien-ban-may-tinh\bo-cai-dat" mkdir "phien-ban-may-tinh\bo-cai-dat"
-"%CSC64%" /nologo /target:winexe /win32icon:"phien-ban-may-tinh\app.ico" ^
-    /out:"phien-ban-may-tinh\bo-cai-dat\CaiDat_PhanMemTaoMaTran_v1.2.0.exe" ^
+"%CSC64%" /nologo /codepage:65001 /target:winexe /win32icon:"phien-ban-may-tinh\app.ico" ^
+    /out:"phien-ban-may-tinh\bo-cai-dat\CaiDat_PhanMemTaoMaTran_v1.2.1.exe" ^
     /r:System.Windows.Forms.dll ^
     /r:System.Drawing.dll ^
     /r:"%FX64%\System.IO.Compression.dll" ^

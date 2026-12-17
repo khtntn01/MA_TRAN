@@ -4,6 +4,8 @@ using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -12,7 +14,7 @@ namespace PhanMemTaoMaTranSetup
 {
     static class InstallerProgram
     {
-        public const string AppVersion = "1.2.0";
+        public const string AppVersion = "1.2.1";
         public const string AppTitle = "Phần mềm Tạo Ma trận, Bản đặc tả & Đề kiểm tra";
         public const string ResourceName = "PhanMemTaoMaTran.payload.zip";
         public const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\PhanMemTaoMaTran";
@@ -25,11 +27,16 @@ namespace PhanMemTaoMaTranSetup
 
             string silentDir = null;
             bool silent = false;
+            bool silentShortcuts = false;
             foreach (string arg in args)
             {
                 if (string.Equals(arg, "/S", StringComparison.OrdinalIgnoreCase))
                 {
                     silent = true;
+                }
+                else if (string.Equals(arg, "/SHORTCUTS", StringComparison.OrdinalIgnoreCase))
+                {
+                    silentShortcuts = true;
                 }
                 else if (arg.StartsWith("/D=", StringComparison.OrdinalIgnoreCase))
                 {
@@ -40,7 +47,7 @@ namespace PhanMemTaoMaTranSetup
             if (silent)
             {
                 string target = string.IsNullOrEmpty(silentDir) ? GetDefaultInstallDir() : silentDir;
-                InstallFiles(target, false, false, null);
+                InstallFiles(target, silentShortcuts, silentShortcuts, null);
                 return;
             }
 
@@ -204,32 +211,72 @@ namespace PhanMemTaoMaTranSetup
             catch { }
         }
 
+        [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+        private class ShellLink { }
+
+        [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
+        private interface IShellLinkW
+        {
+            void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cchMaxPath, IntPtr pfd, int fFlags);
+            void GetIDList(out IntPtr ppidl);
+            void SetIDList(IntPtr pidl);
+            void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszName, int cchMaxName);
+            void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+            void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszDir, int cchMaxPath);
+            void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
+            void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszArgs, int cchMaxPath);
+            void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
+            void GetHotkey(out short pwHotkey);
+            void SetHotkey(short wHotkey);
+            void GetShowCmd(out int piShowCmd);
+            void SetShowCmd(int iShowCmd);
+            void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszIconPath, int cchIconPath, out int piIcon);
+            void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
+            void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, int dwReserved);
+            void Resolve(IntPtr hwnd, int fFlags);
+            void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
+        }
+
+        [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("0000010b-0000-0000-C000-000000000046")]
+        private interface IPersistFile
+        {
+            void GetClassID(out Guid pClassID);
+            [PreserveSig]
+            int IsDirty();
+            void Load([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, uint dwMode);
+            void Save([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, [MarshalAs(UnmanagedType.Bool)] bool fRemember);
+            void SaveCompleted([MarshalAs(UnmanagedType.LPWStr)] string pszFileName);
+            void GetCurFile([MarshalAs(UnmanagedType.LPWStr)] out string ppszFileName);
+        }
+
         private static void CreateShortcut(string shortcutPath, string targetPath, string workingDir, string description, string iconLocation)
         {
             try
             {
-                Type shellType = Type.GetTypeFromProgID("WScript.Shell");
-                if (shellType == null) return;
-                object shell = Activator.CreateInstance(shellType);
-                object shortcut = shellType.InvokeMember(
-                    "CreateShortcut",
-                    BindingFlags.InvokeMethod,
-                    null,
-                    shell,
-                    new object[] { shortcutPath }
-                );
-                Type scType = shortcut.GetType();
-                scType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, shortcut, new object[] { targetPath });
-                scType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, shortcut, new object[] { workingDir });
+                IShellLinkW link = (IShellLinkW)new ShellLink();
+                link.SetPath(targetPath);
+                if (!string.IsNullOrEmpty(workingDir))
+                {
+                    link.SetWorkingDirectory(workingDir);
+                }
                 if (!string.IsNullOrEmpty(description))
                 {
-                    scType.InvokeMember("Description", BindingFlags.SetProperty, null, shortcut, new object[] { description });
+                    link.SetDescription(description);
                 }
                 if (!string.IsNullOrEmpty(iconLocation))
                 {
-                    scType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, shortcut, new object[] { iconLocation });
+                    string iconPath = iconLocation;
+                    int iconIdx = 0;
+                    int comma = iconLocation.LastIndexOf(',');
+                    if (comma > 0)
+                    {
+                        iconPath = iconLocation.Substring(0, comma);
+                        int.TryParse(iconLocation.Substring(comma + 1), out iconIdx);
+                    }
+                    link.SetIconLocation(iconPath, iconIdx);
                 }
-                scType.InvokeMember("Save", BindingFlags.InvokeMethod, null, shortcut, null);
+                IPersistFile pf = (IPersistFile)link;
+                pf.Save(shortcutPath, true);
             }
             catch { }
         }
@@ -517,6 +564,7 @@ namespace PhanMemTaoMaTranSetup
                 }
             });
             worker.IsBackground = true;
+            worker.SetApartmentState(ApartmentState.STA);
             worker.Start();
         }
 
