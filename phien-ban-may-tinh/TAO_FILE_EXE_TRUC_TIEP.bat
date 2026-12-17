@@ -19,12 +19,12 @@ if not defined CSC_EXE (
 set "ICON_ARG="
 if exist "app.ico" set "ICON_ARG=/win32icon:app.ico"
 
-"%CSC_EXE%" /nologo /codepage:65001 /target:winexe %ICON_ARG% /out:"PhanMemTaoMaTran.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "Launcher.cs"
+"%CSC_EXE%" /nologo /codepage:65001 /target:winexe %ICON_ARG% /out:"BHT_MATRIX.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "Launcher.cs"
 
 if %errorlevel% equ 0 (
     echo.
-    echo [THANH CONG] Da tao file PhanMemTaoMaTran.exe tai:
-    echo %~dp0PhanMemTaoMaTran.exe
+    echo [THANH CONG] Da tao file BHT_MATRIX.exe tai:
+    echo %~dp0BHT_MATRIX.exe
 ) else (
     echo [LOI] Khong the bien dich file EXE.
 )

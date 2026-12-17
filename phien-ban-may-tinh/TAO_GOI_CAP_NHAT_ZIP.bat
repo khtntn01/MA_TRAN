@@ -27,7 +27,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "Get-ChildItem 'dist' -Force | Where-Object { $_.Name -ne 'server.cjs.map' } | Copy-Item -Destination $stageZip -Recurse -Force; " ^
   "$outDir = 'phien-ban-may-tinh\bo-cai-dat'; " ^
   "New-Item -ItemType Directory -Force -Path $outDir | Out-Null; " ^
-  "$zipFile = Join-Path (Resolve-Path $outDir).Path ('PhanMemTaoMaTran-Update-v' + $ver + '.zip'); " ^
+  "$zipFile = Join-Path (Resolve-Path $outDir).Path ('BHT_MATRIX-Update-v' + $ver + '.zip'); " ^
   "if (Test-Path $zipFile) { Remove-Item $zipFile -Force }; " ^
   "Add-Type -AssemblyName System.IO.Compression.FileSystem; " ^
   "[System.IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $stageZip).Path, $zipFile, [System.IO.Compression.CompressionLevel]::Optimal, $false); " ^
@@ -42,6 +42,6 @@ if %errorlevel% neq 0 (
 echo.
 echo [3/3] Huong dan dang len GitHub (https://github.com/khtntn01/MA_TRAN):
 echo - Vao Releases -^> Draft a new release -^> Tag dang v1.x.x
-echo - Keo file PhanMemTaoMaTran-Update-v*.zip vao muc Attach binaries
+echo - Keo file BHT_MATRIX-Update-v*.zip vao muc Attach binaries
 echo - Bam Publish release. Nguoi dung chi can bam "Cap nhat phan mem" trong ung dung!
 pause

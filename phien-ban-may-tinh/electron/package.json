@@ -1,15 +1,15 @@
 {
-  "name": "phan-mem-tao-ma-tran-desktop",
-  "version": "1.0.0",
-  "description": "Phan mem Tao Ma Tran, Dac Ta & De Kiem Tra (Desktop Windows)",
+  "name": "bht-matrix-desktop",
+  "version": "1.2.2",
+  "description": "BHT MATRIX - Phan mem Tao Ma Tran, Dac Ta & De Kiem Tra (Desktop Windows)",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win portable nsis"
   },
   "build": {
-    "appId": "vn.edu.taomatran.desktop",
-    "productName": "Phan Mem Tao Ma Tran",
+    "appId": "vn.edu.bhtmatrix.desktop",
+    "productName": "BHT MATRIX",
     "directories": {
       "output": "../dist-electron"
     },

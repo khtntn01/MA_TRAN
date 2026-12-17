@@ -14,10 +14,10 @@ namespace PhanMemTaoMaTranSetup
 {
     static class InstallerProgram
     {
-        public const string AppVersion = "1.2.1";
-        public const string AppTitle = "Phần mềm Tạo Ma trận, Bản đặc tả & Đề kiểm tra";
+        public const string AppVersion = "1.2.2";
+        public const string AppTitle = "BHT MATRIX";
         public const string ResourceName = "PhanMemTaoMaTran.payload.zip";
-        public const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\PhanMemTaoMaTran";
+        public const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\BHT_MATRIX";
 
         [STAThread]
         static void Main(string[] args)
@@ -57,7 +57,44 @@ namespace PhanMemTaoMaTranSetup
         public static string GetDefaultInstallDir()
         {
             string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            return Path.Combine(localApp, "PhanMemTaoMaTran");
+            return Path.Combine(localApp, "BHT_MATRIX");
+        }
+
+        private static void MigrateLegacyDataIfNeeded(string installDir)
+        {
+            try
+            {
+                string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string legacyDir = Path.Combine(localApp, "PhanMemTaoMaTran");
+                if (!Directory.Exists(legacyDir)) return;
+
+                string targetData = Path.Combine(installDir, "data");
+                string legacyData = Path.Combine(legacyDir, "data");
+                if (!Directory.Exists(targetData) && Directory.Exists(legacyData))
+                {
+                    CopyDirSimple(legacyData, targetData);
+                }
+                string legacyEnv = Path.Combine(legacyDir, ".env");
+                string targetEnv = Path.Combine(installDir, ".env");
+                if (!File.Exists(targetEnv) && File.Exists(legacyEnv))
+                {
+                    File.Copy(legacyEnv, targetEnv, false);
+                }
+            }
+            catch { }
+        }
+
+        private static void CopyDirSimple(string src, string dest)
+        {
+            Directory.CreateDirectory(dest);
+            foreach (string f in Directory.GetFiles(src))
+            {
+                File.Copy(f, Path.Combine(dest, Path.GetFileName(f)), false);
+            }
+            foreach (string d in Directory.GetDirectories(src))
+            {
+                CopyDirSimple(d, Path.Combine(dest, Path.GetFileName(d)));
+            }
         }
 
         public static void InstallFiles(
@@ -68,6 +105,7 @@ namespace PhanMemTaoMaTranSetup
         {
             StopProcessesInDirectory(installDir);
             Directory.CreateDirectory(installDir);
+            MigrateLegacyDataIfNeeded(installDir);
 
             long totalExtractedBytes = 0;
             Assembly asm = Assembly.GetExecutingAssembly();
@@ -132,7 +170,7 @@ namespace PhanMemTaoMaTranSetup
 
             if (onProgress != null) onProgress(97, "Đang tạo lối tắt và đăng ký hệ thống...");
 
-            string mainExe = Path.Combine(installDir, "PhanMemTaoMaTran.exe");
+            string mainExe = Path.Combine(installDir, "BHT_MATRIX.exe");
             string guideTxt = Path.Combine(installDir, "HUONG_DAN_SU_DUNG.txt");
             string uninstallExe = Path.Combine(installDir, "Uninstall.exe");
 
@@ -140,10 +178,10 @@ namespace PhanMemTaoMaTranSetup
             {
                 string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
                 CreateShortcut(
-                    Path.Combine(desktop, "Phần mềm Tạo Ma trận.lnk"),
+                    Path.Combine(desktop, "BHT MATRIX.lnk"),
                     mainExe,
                     installDir,
-                    "Phần mềm Tạo Ma trận, Bản đặc tả & Đề kiểm tra (CT GDPT 2018)",
+                    "BHT MATRIX — Phần mềm Tạo Ma trận, Bản đặc tả & Đề kiểm tra (CT GDPT 2018)",
                     mainExe + ",0"
                 );
             }
@@ -151,14 +189,14 @@ namespace PhanMemTaoMaTranSetup
             if (createStartMenuShortcut && File.Exists(mainExe))
             {
                 string programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
-                string startFolder = Path.Combine(programs, "Phần mềm Tạo Ma trận");
+                string startFolder = Path.Combine(programs, "BHT MATRIX");
                 Directory.CreateDirectory(startFolder);
 
                 CreateShortcut(
-                    Path.Combine(startFolder, "Phần mềm Tạo Ma trận.lnk"),
+                    Path.Combine(startFolder, "BHT MATRIX.lnk"),
                     mainExe,
                     installDir,
-                    "Mở Phần mềm Tạo Ma trận & Đề kiểm tra",
+                    "Mở phần mềm BHT MATRIX",
                     mainExe + ",0"
                 );
 
@@ -168,7 +206,7 @@ namespace PhanMemTaoMaTranSetup
                         Path.Combine(startFolder, "Hướng dẫn sử dụng.lnk"),
                         guideTxt,
                         installDir,
-                        "Hướng dẫn sử dụng phần mềm",
+                        "Hướng dẫn sử dụng BHT MATRIX",
                         null
                     );
                 }
@@ -176,10 +214,10 @@ namespace PhanMemTaoMaTranSetup
                 if (File.Exists(uninstallExe))
                 {
                     CreateShortcut(
-                        Path.Combine(startFolder, "Gỡ cài đặt Phần mềm.lnk"),
+                        Path.Combine(startFolder, "Gỡ cài đặt BHT MATRIX.lnk"),
                         uninstallExe,
                         installDir,
-                        "Gỡ cài đặt Phần mềm Tạo Ma trận",
+                        "Gỡ cài đặt phần mềm BHT MATRIX",
                         uninstallExe + ",0"
                     );
                 }
@@ -196,9 +234,9 @@ namespace PhanMemTaoMaTranSetup
                 using (RegistryKey key = Registry.CurrentUser.CreateSubKey(UninstallRegKey))
                 {
                     if (key == null) return;
-                    key.SetValue("DisplayName", AppTitle);
+                    key.SetValue("DisplayName", "BHT MATRIX");
                     key.SetValue("DisplayVersion", AppVersion);
-                    key.SetValue("Publisher", "Phần mềm Tạo Ma trận GDPT 2018");
+                    key.SetValue("Publisher", "BHT MATRIX • Bùi Hoàng Thuấn");
                     key.SetValue("InstallLocation", installDir);
                     key.SetValue("DisplayIcon", mainExe + ",0");
                     key.SetValue("UninstallString", "\"" + uninstallExe + "\"");
@@ -285,7 +323,7 @@ namespace PhanMemTaoMaTranSetup
         {
             if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
             string normDir = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            string[] names = new string[] { "PhanMemTaoMaTran", "node" };
+            string[] names = new string[] { "BHT_MATRIX", "PhanMemTaoMaTran", "node" };
             foreach (string n in names)
             {
                 try
@@ -326,7 +364,7 @@ namespace PhanMemTaoMaTranSetup
 
         public SetupForm()
         {
-            this.Text = "Cài đặt Phần mềm Tạo Ma trận & Đề kiểm tra (v" + InstallerProgram.AppVersion + ")";
+            this.Text = "Cài đặt BHT MATRIX (v" + InstallerProgram.AppVersion + ")";
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -362,7 +400,7 @@ namespace PhanMemTaoMaTranSetup
             lblHeaderTitle.Size = new Size(460, 28);
 
             Label lblHeaderSub = new Label();
-            lblHeaderSub.Text = "Phiên bản " + InstallerProgram.AppVersion + " • Bộ cài đặt trọn gói cho Windows (không cần cài thêm Node.js)";
+            lblHeaderSub.Text = "Phiên bản " + InstallerProgram.AppVersion + " • Tạo Ma trận, Bản đặc tả & Đề kiểm tra (không cần Node.js)";
             lblHeaderSub.ForeColor = Color.FromArgb(219, 234, 254);
             lblHeaderSub.Font = new Font("Segoe UI", 9f);
             lblHeaderSub.Location = new Point(80, 46);
@@ -469,14 +507,14 @@ namespace PhanMemTaoMaTranSetup
         {
             using (FolderBrowserDialog fbd = new FolderBrowserDialog())
             {
-                fbd.Description = "Chọn thư mục cài đặt Phần mềm Tạo Ma trận:";
+                fbd.Description = "Chọn thư mục cài đặt BHT MATRIX:";
                 fbd.SelectedPath = _txtPath.Text;
                 if (fbd.ShowDialog() == DialogResult.OK)
                 {
                     string selected = fbd.SelectedPath;
-                    if (!selected.EndsWith("PhanMemTaoMaTran", StringComparison.OrdinalIgnoreCase))
+                    if (!selected.EndsWith("BHT_MATRIX", StringComparison.OrdinalIgnoreCase))
                     {
-                        selected = Path.Combine(selected, "PhanMemTaoMaTran");
+                        selected = Path.Combine(selected, "BHT_MATRIX");
                     }
                     _txtPath.Text = selected;
                 }
@@ -572,7 +610,7 @@ namespace PhanMemTaoMaTranSetup
         {
             try
             {
-                string exe = Path.Combine(installDir, "PhanMemTaoMaTran.exe");
+                string exe = Path.Combine(installDir, "BHT_MATRIX.exe");
                 if (File.Exists(exe))
                 {
                     ProcessStartInfo psi = new ProcessStartInfo(exe);

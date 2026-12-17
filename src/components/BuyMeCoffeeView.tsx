@@ -397,7 +397,7 @@ export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({ onNavigateMode
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-xl font-black tracking-tight">
-                  Giới Thiệu Phần Mềm
+                  Giới Thiệu Phần Mềm BHT MATRIX
                 </h2>
               </div>
               <p className="text-xs sm:text-sm text-amber-50 mt-1.5 leading-relaxed max-w-3xl">
@@ -430,7 +430,7 @@ export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({ onNavigateMode
               </div>
               <div>
                 <h3 className="text-base font-bold text-slate-900">
-                  Giới thiệu về Phần mềm Tạo Ma Trận, Bản Đặc Tả &amp; Đề Kiểm Tra
+                  Giới thiệu về BHT MATRIX — Phần mềm Tạo Ma Trận, Bản Đặc Tả &amp; Đề Kiểm Tra
                 </h3>
                 <p className="text-xs text-slate-500">
                   Công cụ chuyên dụng hỗ trợ giáo viên THCS &amp; THPT theo Chương trình GDPT 2018
@@ -440,7 +440,7 @@ export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({ onNavigateMode
 
             <div className="text-xs text-slate-700 leading-relaxed space-y-3">
               <p>
-                <strong>Phần mềm Tạo Ma Trận &amp; Đề Kiểm Tra</strong> được phát triển với mục tiêu giảm tải áp lực giấy tờ, giúp thầy/cô thiết kế trọn vẹn hồ sơ đề kiểm tra định kì nhanh chóng, chính xác và chuẩn mực hành chính nhà trường Việt Nam.
+                <strong>BHT MATRIX</strong> được phát triển với mục tiêu giảm tải áp lực giấy tờ, giúp thầy/cô thiết kế trọn vẹn hồ sơ đề kiểm tra định kì nhanh chóng, chính xác và chuẩn mực hành chính nhà trường Việt Nam.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">

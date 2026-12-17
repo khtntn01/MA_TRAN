@@ -9,8 +9,8 @@ namespace PhanMemTaoMaTranSetup
 {
     static class UninstallProgram
     {
-        private const string AppDisplayName = "Phan mem Tao Ma tran & De kiem tra";
-        private const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\PhanMemTaoMaTran";
+        private const string AppDisplayName = "BHT MATRIX";
+        private const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\BHT_MATRIX";
 
         [STAThread]
         static void Main(string[] args)
@@ -37,8 +37,8 @@ namespace PhanMemTaoMaTranSetup
                 {
                     PerformUninstall(installDir, form.DeleteUserData);
                     MessageBox.Show(
-                        "Da go cai dat Phan mem Tao Ma tran & De kiem tra thanh cong.",
-                        "Go cai dat hoan tat",
+                        "Đã gỡ cài đặt phần mềm BHT MATRIX thành công.",
+                        "Gỡ cài đặt hoàn tất",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information
                     );
@@ -53,7 +53,7 @@ namespace PhanMemTaoMaTranSetup
             try
             {
                 string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-                string desktopLnk = Path.Combine(desktop, "Phần mềm Tạo Ma trận.lnk");
+                string desktopLnk = Path.Combine(desktop, "BHT MATRIX.lnk");
                 if (File.Exists(desktopLnk)) File.Delete(desktopLnk);
             }
             catch { }
@@ -61,7 +61,7 @@ namespace PhanMemTaoMaTranSetup
             try
             {
                 string programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
-                string startFolder = Path.Combine(programs, "Phần mềm Tạo Ma trận");
+                string startFolder = Path.Combine(programs, "BHT MATRIX");
                 if (Directory.Exists(startFolder)) Directory.Delete(startFolder, true);
             }
             catch { }
@@ -83,8 +83,8 @@ namespace PhanMemTaoMaTranSetup
             }
 
             string[] filesToDelete = deleteUserData
-                ? new string[] { "PhanMemTaoMaTran.exe", "server.cjs", "HUONG_DAN_SU_DUNG.txt", "app.ico", ".env" }
-                : new string[] { "PhanMemTaoMaTran.exe", "server.cjs", "HUONG_DAN_SU_DUNG.txt", "app.ico" };
+                ? new string[] { "BHT_MATRIX.exe", "PhanMemTaoMaTran.exe", "server.cjs", "HUONG_DAN_SU_DUNG.txt", "app.ico", ".env" }
+                : new string[] { "BHT_MATRIX.exe", "PhanMemTaoMaTran.exe", "server.cjs", "HUONG_DAN_SU_DUNG.txt", "app.ico" };
 
             foreach (string f in filesToDelete)
             {
@@ -113,7 +113,7 @@ namespace PhanMemTaoMaTranSetup
         private static void StopProcessesInDirectory(string dir)
         {
             string normDir = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            string[] names = new string[] { "PhanMemTaoMaTran", "node" };
+            string[] names = new string[] { "BHT_MATRIX", "PhanMemTaoMaTran", "node" };
             foreach (string n in names)
             {
                 try
@@ -145,7 +145,7 @@ namespace PhanMemTaoMaTranSetup
 
         public UninstallForm(string installDir)
         {
-            this.Text = "Gỡ cài đặt Phần mềm Tạo Ma trận";
+            this.Text = "Gỡ cài đặt BHT MATRIX";
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
             this.MinimizeBox = false;
@@ -155,7 +155,7 @@ namespace PhanMemTaoMaTranSetup
             try { this.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
             Label lblTitle = new Label();
-            lblTitle.Text = "Gỡ cài đặt Phần mềm Tạo Ma trận & Đề kiểm tra";
+            lblTitle.Text = "Gỡ cài đặt phần mềm BHT MATRIX";
             lblTitle.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
             lblTitle.Location = new Point(20, 18);
             lblTitle.Size = new Size(420, 26);

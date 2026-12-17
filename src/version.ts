@@ -1,6 +1,6 @@
-export const APP_VERSION = '1.2.1';
+export const APP_VERSION = '1.2.2';
 export const APP_RELEASE_DATE = '2026-12-17';
-export const APP_BUILD_NAME = 'Phiên bản GDPT 2018 • Web & Windows';
+export const APP_BUILD_NAME = 'BHT MATRIX • Phiên bản GDPT 2018 • Web & Windows';
 
 /**
  * Kho lưu trữ GitHub mặc định của tác giả (dạng "owner/repo" hoặc "https://github.com/owner/repo").
@@ -10,10 +10,10 @@ export const APP_BUILD_NAME = 'Phiên bản GDPT 2018 • Web & Windows';
 export const DEFAULT_GITHUB_REPO = 'khtntn01/MA_TRAN';
 
 export const APP_CHANGELOG: string[] = [
+  'Đổi tên chính thức phần mềm thành BHT MATRIX trên giao diện, cửa sổ ứng dụng, biểu tượng Desktop và bộ cài đặt Windows.',
   'Khắc phục triệt để lỗi không tạo biểu tượng lối tắt tiếng Việt ngoài màn hình Desktop & Start Menu khi cài đặt trên Windows.',
   'Gắn sẵn địa chỉ cập nhật tự động từ GitHub (khtntn01/MA_TRAN) ngay trong bộ cài đặt.',
-  'Hỗ trợ tải Sách giáo khoa dung lượng lớn (tối đa 300MB) và gắn link Google Drive / SGK.',
-  'Tối ưu AI vẽ hình SVG, tạo/tìm ảnh khoa học và chế độ trình chiếu màn hình lớn (Zoom 130%, F11).',
+  'Hỗ trợ tải Sách giáo khoa dung lượng lớn (tối đa 300MB) và tối ưu trình chiếu màn hình lớn (Zoom 130%, F11).',
 ];
 
 export const UPDATE_MANIFEST_STORAGE_KEY = 'matrix_app_update_manifest_url';

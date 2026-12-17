@@ -1,7 +1,7 @@
 {
-  "name": "phan-mem-tao-ma-tran-de-kiem-tra",
+  "name": "bht-matrix",
   "private": true,
-  "version": "1.2.1",
+  "version": "1.2.2",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",

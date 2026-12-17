@@ -89,7 +89,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $updStage | Out-Null
           Get-ChildItem 'dist' -Force | Where-Object { $_.Name -ne 'server.cjs.map' } | Copy-Item -Destination $updStage -Recurse -Force
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $updZip = (Resolve-Path 'phien-ban-may-tinh\bo-cai-dat').Path + "\PhanMemTaoMaTran-Update-v$ver.zip"
+          $updZip = (Resolve-Path 'phien-ban-may-tinh\bo-cai-dat').Path + "\BHT_MATRIX-Update-v$ver.zip"
           if (Test-Path $updZip) { Remove-Item $updZip -Force }
           [System.IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $updStage).Path, $updZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
           Remove-Item $updStage -Recurse -Force
@@ -102,7 +102,7 @@ jobs:
           # 3. Build full standalone Windows Setup .exe
           $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
           $fx = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
-          & $csc /nologo /codepage:65001 /target:winexe /win32icon:'phien-ban-may-tinh\app.ico' /out:'phien-ban-may-tinh\PhanMemTaoMaTran.exe' /r:System.Windows.Forms.dll /r:System.Drawing.dll 'phien-ban-may-tinh\Launcher.cs'
+          & $csc /nologo /codepage:65001 /target:winexe /win32icon:'phien-ban-may-tinh\app.ico' /out:'phien-ban-may-tinh\BHT_MATRIX.exe' /r:System.Windows.Forms.dll /r:System.Drawing.dll 'phien-ban-may-tinh\Launcher.cs'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $csc /nologo /codepage:65001 /target:winexe /win32icon:'phien-ban-may-tinh\app.ico' /out:'phien-ban-may-tinh\Uninstall.exe' /r:System.Windows.Forms.dll /r:System.Drawing.dll 'phien-ban-may-tinh\Uninstall.cs'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -112,7 +112,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$stage\app" | Out-Null
           Get-ChildItem 'dist' -Force | Where-Object { $_.Name -notin @('server.cjs','server.cjs.map') } | Copy-Item -Destination "$stage\app" -Recurse -Force
           Copy-Item 'dist\server.cjs' "$stage\server.cjs" -Force
-          Copy-Item 'phien-ban-may-tinh\PhanMemTaoMaTran.exe' $stage -Force
+          Copy-Item 'phien-ban-may-tinh\BHT_MATRIX.exe' $stage -Force
           Copy-Item 'phien-ban-may-tinh\Uninstall.exe' $stage -Force
           Copy-Item 'phien-ban-may-tinh\app.ico' $stage -Force
           Copy-Item 'phien-ban-may-tinh\HUONG_DAN_SU_DUNG.txt' $stage -Force
@@ -148,7 +148,7 @@ jobs:
           if (Test-Path $payloadZip) { Remove-Item $payloadZip -Force }
           [System.IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $stage).Path, $payloadZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
 
-          $setupExe = "phien-ban-may-tinh\bo-cai-dat\CaiDat_PhanMemTaoMaTran_v$ver.exe"
+          $setupExe = "phien-ban-may-tinh\bo-cai-dat\CaiDat_BHT_MATRIX_v$ver.exe"
           & $csc /nologo /codepage:65001 /target:winexe /win32icon:'phien-ban-may-tinh\app.ico' `
             /out:$setupExe `
             /r:System.Windows.Forms.dll /r:System.Drawing.dll `
@@ -168,5 +168,5 @@ jobs:
           name: Phiên bản ${{ steps.check_ver.outputs.tag }}
           generate_release_notes: true
           files: |
-            phien-ban-may-tinh/bo-cai-dat/PhanMemTaoMaTran-Update-*.zip
-            phien-ban-may-tinh/bo-cai-dat/CaiDat_PhanMemTaoMaTran_*.exe
+            phien-ban-may-tinh/bo-cai-dat/BHT_MATRIX-Update-*.zip
+            phien-ban-may-tinh/bo-cai-dat/CaiDat_BHT_MATRIX_*.exe

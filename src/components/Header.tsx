@@ -241,6 +241,9 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-black tracking-wide bg-slate-900 text-white shadow-xs">
+                  BHT MATRIX
+                </span>
                 <h1 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
                   {currentMode === 'matrix_plan'
                     ? 'Tạo Ma Trận & Bản Đặc Tả Đề Kiểm Tra'

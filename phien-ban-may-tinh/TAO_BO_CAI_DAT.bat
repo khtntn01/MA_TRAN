@@ -1,20 +1,17 @@
 @echo off
 chcp 65001 >nul
-title Dong goi File Cai Dat Windows (Setup .EXE)
+title Dong goi File Cai Dat Windows BHT MATRIX (Setup .EXE)
 cd /d "%~dp0.."
 
-echo [1/4] Kiem tra ban build dist\...
-if not exist "dist\index.html" (
-    echo Chua co thu muc dist. Dang chay npm run build...
-    call npm.cmd run build
-    if %errorlevel% neq 0 (
-        echo [LOI] Build that bai!
-        pause
-        exit /b 1
-    )
+echo [1/4] Build phien ban moi (npm run build)...
+call npm.cmd run build
+if %errorlevel% neq 0 (
+    echo [LOI] Build that bai!
+    pause
+    exit /b 1
 )
 
-echo [2/4] Bien dich PhanMemTaoMaTran.exe va Uninstall.exe...
+echo [2/4] Bien dich BHT_MATRIX.exe va Uninstall.exe...
 set "CSC64=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 set "FX64=C:\Windows\Microsoft.NET\Framework64\v4.0.30319"
 if not exist "%CSC64%" (
@@ -23,7 +20,7 @@ if not exist "%CSC64%" (
     exit /b 1
 )
 
-"%CSC64%" /nologo /codepage:65001 /target:winexe /win32icon:"phien-ban-may-tinh\app.ico" /out:"phien-ban-may-tinh\PhanMemTaoMaTran.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "phien-ban-may-tinh\Launcher.cs"
+"%CSC64%" /nologo /codepage:65001 /target:winexe /win32icon:"phien-ban-may-tinh\app.ico" /out:"phien-ban-may-tinh\BHT_MATRIX.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "phien-ban-may-tinh\Launcher.cs"
 if %errorlevel% neq 0 exit /b 1
 
 "%CSC64%" /nologo /codepage:65001 /target:winexe /win32icon:"phien-ban-may-tinh\app.ico" /out:"phien-ban-may-tinh\Uninstall.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "phien-ban-may-tinh\Uninstall.cs"
@@ -38,7 +35,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "New-Item -ItemType Directory -Force -Path (Join-Path $stage 'app') | Out-Null; " ^
   "Copy-Item 'dist\*' (Join-Path $stage 'app') -Recurse -Force -Exclude 'server.cjs','server.cjs.map'; " ^
   "Copy-Item 'dist\server.cjs' (Join-Path $stage 'server.cjs') -Force; " ^
-  "Copy-Item 'phien-ban-may-tinh\PhanMemTaoMaTran.exe' $stage -Force; " ^
+  "Copy-Item 'phien-ban-may-tinh\BHT_MATRIX.exe' $stage -Force; " ^
   "Copy-Item 'phien-ban-may-tinh\Uninstall.exe' $stage -Force; " ^
   "Copy-Item 'phien-ban-may-tinh\app.ico' $stage -Force; " ^
   "Copy-Item 'phien-ban-may-tinh\HUONG_DAN_SU_DUNG.txt' $stage -Force; " ^
@@ -52,22 +49,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "[System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $false);"
 if %errorlevel% neq 0 exit /b 1
 
-echo [4/4] Bien dich file cai dat CaiDat_PhanMemTaoMaTran.exe...
+echo [4/4] Bien dich file cai dat CaiDat_BHT_MATRIX.exe...
 if not exist "phien-ban-may-tinh\bo-cai-dat" mkdir "phien-ban-may-tinh\bo-cai-dat"
-"%CSC64%" /nologo /codepage:65001 /target:winexe /win32icon:"phien-ban-may-tinh\app.ico" ^
-    /out:"phien-ban-may-tinh\bo-cai-dat\CaiDat_PhanMemTaoMaTran_v1.2.1.exe" ^
-    /r:System.Windows.Forms.dll ^
-    /r:System.Drawing.dll ^
-    /r:"%FX64%\System.IO.Compression.dll" ^
-    /r:"%FX64%\System.IO.Compression.FileSystem.dll" ^
-    /resource:"phien-ban-may-tinh\payload.zip,PhanMemTaoMaTran.payload.zip" ^
-    "phien-ban-may-tinh\Installer.cs"
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+  "$ErrorActionPreference='Stop'; " ^
+  "$verObj = Get-Content 'public\version.json' -Raw -Encoding UTF8 | ConvertFrom-Json; " ^
+  "$ver = $verObj.version; if (-not $ver) { $ver = '1.2.2' }; " ^
+  "$csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'; " ^
+  "$fx = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319'; " ^
+  "$out = 'phien-ban-may-tinh\bo-cai-dat\CaiDat_BHT_MATRIX_v' + $ver + '.exe'; " ^
+  "& $csc /nologo /codepage:65001 /target:winexe /win32icon:'phien-ban-may-tinh\app.ico' /out:$out /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:\"$fx\System.IO.Compression.dll\" /r:\"$fx\System.IO.Compression.FileSystem.dll\" /resource:'phien-ban-may-tinh\payload.zip,PhanMemTaoMaTran.payload.zip' 'phien-ban-may-tinh\Installer.cs'; " ^
+  "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; " ^
+  "Write-Host ('[HOAN TAT] File cai dat da san sang tai: ' + $out);"
 if %errorlevel% neq 0 exit /b 1
 
 rmdir /s /q "phien-ban-may-tinh\installer-stage" 2>nul
 del /f /q "phien-ban-may-tinh\payload.zip" 2>nul
-
-echo.
-echo [HOAN TAT] File cai dat da san sang tai:
-echo %~dp0bo-cai-dat\CaiDat_PhanMemTaoMaTran_v1.2.0.exe
 pause

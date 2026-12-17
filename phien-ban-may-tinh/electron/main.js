@@ -48,7 +48,7 @@ app.whenReady().then(async () => {
   const win = new BrowserWindow({
     width: 1280,
     height: 820,
-    title: 'Phần mềm Tạo Ma trận & Đề kiểm tra',
+    title: 'BHT MATRIX — Tạo Ma trận & Đề kiểm tra',
     autoHideMenuBar: true,
     webPreferences: {
       nodeIntegration: false,

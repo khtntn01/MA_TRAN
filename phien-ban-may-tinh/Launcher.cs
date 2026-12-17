@@ -29,8 +29,8 @@ namespace PhanMemTaoMaTranDesktop
             if (!Directory.Exists(_appRoot) || !File.Exists(Path.Combine(_appRoot, "index.html")))
             {
                 MessageBox.Show(
-                    "Khong tim thay thu muc 'app\\index.html'.\nVui long giu nguyen thu muc 'app' ben canh file PhanMemTaoMaTran.exe.",
-                    "Phan mem Tao Ma Tran & De Kiem Tra",
+                    "Khong tim thay thu muc 'app\\index.html'.\nVui long giu nguyen thu muc 'app' ben canh file BHT_MATRIX.exe.",
+                    "BHT MATRIX",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error
                 );
@@ -141,7 +141,7 @@ namespace PhanMemTaoMaTranDesktop
             catch
             {
                 string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                return Path.Combine(localApp, "PhanMemTaoMaTran", "data", "browser-profile");
+                return Path.Combine(localApp, "BHT_MATRIX", "data", "browser-profile");
             }
         }
 
@@ -299,11 +299,11 @@ namespace PhanMemTaoMaTranDesktop
             {
                 tray.Icon = SystemIcons.Application;
             }
-            tray.Text = "Phan mem Tao Ma Tran & De Kiem Tra";
+            tray.Text = "BHT MATRIX";
             tray.Visible = true;
 
             ContextMenu menu = new ContextMenu();
-            menu.MenuItems.Add("Mo cua so phan mem", delegate {
+            menu.MenuItems.Add("Mo cua so BHT MATRIX", delegate {
                 try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
             });
             menu.MenuItems.Add("Thoat ung dung", delegate {
@@ -315,7 +315,7 @@ namespace PhanMemTaoMaTranDesktop
                 try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
             };
 
-            tray.ShowBalloonTip(3000, "Phan mem dang chay", "Dang chay tai " + url + ". Nhan chuot phai vao bieu tuong khay he thong de thoat.", ToolTipIcon.Info);
+            tray.ShowBalloonTip(3000, "BHT MATRIX dang chay", "Dang chay tai " + url + ". Nhan chuot phai vao bieu tuong khay he thong de thoat.", ToolTipIcon.Info);
             Application.Run();
             tray.Dispose();
         }
