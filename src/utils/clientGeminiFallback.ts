@@ -48,6 +48,7 @@ import {
   buildGenerateFromUploadedMatrixSystemPrompt,
   buildGenerateExamFromMatrixContents,
   finalizeGeneratedMatrixExam,
+  fillMissingAnswerDiagramsOnExam,
 } from './uploadedMatrixPrompts';
 import {
   repairExamDiagramsUsingCaller,
@@ -333,7 +334,7 @@ export async function executeClientSideGeminiFallback(
       const textbookNote = buildTextbookReferenceInstruction(textbookData, subject || '', grade || '');
       const promptText = `Hãy suy nghĩ và viết Yêu cầu cần đạt chuẩn CT GDPT 2018 cho:\n- Môn học: ${subject || 'Khoa học tự nhiên'}\n- Khối lớp: ${grade || '7'}\n- Chủ đề: ${topicName || ''}\n- Đơn vị kiến thức / Bài học: ${unitName || ''}${cleanCore ? `\n- Yêu cầu cần đạt cốt lõi người dùng nhập (giữ nguyên VÀ phát triển thêm theo các mức độ nhận thức phù hợp với đơn vị kiến thức và chủ đề):\n${cleanCore}` : ''}${textbookNote ? `\n\n${textbookNote}` : ''}`;
       const response = await callClientGeminiWithFallback(ai, {
-        systemInstruction: `Bạn là chuyên gia thẩm định chương trình giáo dục phổ thông Việt Nam (CT GDPT 2018 và CV 7991/BGDĐT-GDTrH). Xây dựng Yêu cầu cần đạt (Bản đặc tả) chính xác cho môn học, khối lớp, đơn vị kiến thức và chủ đề được yêu cầu với các mức độ: recognition (Nhận biết), comprehension (Thông hiểu), application (Vận dụng)${includeAdvanced ? ', advanced (Vận dụng cao)' : ''}. Nếu người dùng có nhập Yêu cầu cần đạt cốt lõi, BẮT BUỘC giữ nguyên các ý cốt lõi đó VÀ dựa vào đó suy nghĩ, phát triển thêm các yêu cầu cần đạt phù hợp với nội dung từng mức độ theo đúng đơn vị kiến thức và chủ đề. Mỗi ý bắt đầu bằng dấu '- '.
+        systemInstruction: `Bạn là chuyên gia thẩm định chương trình giáo dục phổ thông Việt Nam (CT GDPT 2018 và CV 7991/BGDĐT-GDTrH). Xây dựng Yêu cầu cần đạt (Bản đặc tả) chính xác cho môn học, khối lớp, đơn vị kiến thức và chủ đề được yêu cầu với các mức độ: recognition (Nhận biết), comprehension (Thông hiểu), application (Vận dụng)${includeAdvanced ? ', advanced (Vận dụng cao)' : ''}. Viết bằng ngôn ngữ phổ thông cụ thể, dễ hiểu theo SGK hiện hành (cấm dùng từ ngữ hàn lâm, quá cấp độ hoặc nhầm sang môn/lớp khác). Nếu người dùng có nhập Yêu cầu cần đạt cốt lõi, BẮT BUỘC giữ nguyên các ý cốt lõi đó VÀ dựa vào đó suy nghĩ, phát triển thêm các yêu cầu cần đạt phù hợp với nội dung từng mức độ theo đúng đơn vị kiến thức và chủ đề. Mỗi ý bắt đầu bằng dấu '- '.
 ${buildStrictCurriculumLockInstruction(subject || 'Khoa học tự nhiên', grade || '7')}`,
         contents: buildClientContentsWithTextbookPdf(promptText, textbookData),
         responseMimeType: 'application/json',
@@ -344,7 +345,18 @@ ${buildStrictCurriculumLockInstruction(subject || 'Khoa học tự nhiên', grad
         },
       });
       const parsedData = safeParseJsonText(response.text || '{}', {});
-      return { ok: true, status: 200, data: { success: true, data: parsedData } };
+      const guarded = includeAdvanced
+        ? ensureTraditionalLearningObjectives(
+            { unitName: unitName || '', topicName: topicName || '', customObjectivesRaw: cleanCore, learningObjectives: parsedData },
+            subject || '',
+            grade || ''
+          )
+        : ensureCV7991LearningObjectives(
+            { unitName: unitName || '', topicName: topicName || '', customObjectivesRaw: cleanCore, learningObjectives: parsedData },
+            subject || '',
+            grade || ''
+          );
+      return { ok: true, status: 200, data: { success: true, data: guarded } };
     }
 
     // 3. Regenerate Diagram
@@ -670,7 +682,7 @@ TUYỆT ĐỐI KHÔNG viết chung chung kiểu "Liệt kê đầy đủ 04 quy 
       const tradPromptText = `Môn: ${subject} - Lớp: ${grade} - Năm học: ${academicYear}\nKì kiểm tra: ${examType} - Thời gian: ${duration} phút\nTrường: ${schoolName} - Đơn vị: ${departmentName}\nTổng điểm: ${actualTotalScore}đ (TN: ${actualMCScore}đ - ${mcCount} câu; TL: ${actualEssayScore}đ - ${essayCount} câu)\nTỉ lệ: Nhận biết ${ratioRecognition}%, Thông hiểu ${ratioComprehension}%, Vận dụng ${ratioApplication}%, Vận dụng cao ${ratioAdvancedApplication}%\nChủ đề:\n${topicsPrompt}\nGhi chú: ${additionalNotes || 'Không'}${textbookNoteTrad ? `\n\n${textbookNoteTrad}` : ''}`;
 
       const response = await callClientGeminiWithFallback(ai, {
-        systemInstruction: `Bạn là chuyên gia khảo thí Bộ GD&ĐT Việt Nam. Hãy xây dựng Ma trận, Bản đặc tả (đầy đủ 4 mức độ Nhận biết, Thông hiểu, Vận dụng, Vận dụng cao trong learningObjectives; khi người dùng nhập yêu cầu cần đạt cốt lõi thì ngoài những yêu cầu cần đạt cốt lõi đó, hãy dựa vào đó và các mức độ nhận thức để suy nghĩ, phát triển yêu cầu cần đạt phù hợp với nội dung từng mức độ theo đơn vị kiến thức và chủ đề đó. TUYỆT ĐỐI KHÔNG ghi những câu dẫn chung chung như "Nhận biết, nêu được các kiến thức trọng tâm theo yêu cầu cần đạt:", "Vận dụng giải bài tập và xử lí tình huống thực tế theo yêu cầu cần đạt:", "Vận dụng cao giải quyết tình huống thực tiễn về:" mà GHI LUÔN trực tiếp các yêu cầu cần đạt cụ thể phù hợp với nội dung và chủ đề)${onlyMatrixAndSpec ? '' : ' và Đề kiểm tra kèm Hướng dẫn chấm chi tiết cụ thể (detailedSolution liệt kê trực tiếp đầy đủ nội dung câu trả lời, kèm answerImageSvg nếu câu hỏi yêu cầu vẽ hình)'}.
+        systemInstruction: `Bạn là chuyên gia khảo thí Bộ GD&ĐT Việt Nam. Hãy xây dựng Ma trận, Bản đặc tả (đầy đủ 4 mức độ Nhận biết, Thông hiểu, Vận dụng, Vận dụng cao trong learningObjectives bằng ngôn ngữ phổ thông cụ thể, dễ hiểu đúng SGK CT GDPT 2018; cấm từ ngữ hàn lâm hay nhầm môn/lớp; khi người dùng nhập yêu cầu cần đạt cốt lõi thì ngoài những yêu cầu cần đạt cốt lõi đó, hãy dựa vào đó và các mức độ nhận thức để suy nghĩ, phát triển yêu cầu cần đạt phù hợp với nội dung từng mức độ theo đơn vị kiến thức và chủ đề đó. TUYỆT ĐỐI KHÔNG ghi những câu dẫn chung chung như "Nhận biết, nêu được các kiến thức trọng tâm theo yêu cầu cần đạt:", "Vận dụng giải bài tập và xử lí tình huống thực tế theo yêu cầu cần đạt:", "Vận dụng cao giải quyết tình huống thực tiễn về:" mà GHI LUÔN trực tiếp các yêu cầu cần đạt cụ thể phù hợp với nội dung và chủ đề)${onlyMatrixAndSpec ? '' : ' và Đề kiểm tra kèm Hướng dẫn chấm chi tiết cụ thể (detailedSolution liệt kê trực tiếp đầy đủ nội dung câu trả lời, kèm answerImageSvg nếu câu hỏi yêu cầu vẽ hình)'}.
 BẮT BUỘC TUYỆT ĐỐI VỀ ĐIỂM CHỦ ĐỀ: Điểm tổng của TỪNG chủ đề (tổng điểm TN + TL các đơn vị kiến thức thuộc chủ đề đó) PHẢI BẰNG ĐÚNG CHÍNH XÁC điểm allocatedScore do người dùng nhập. TUYỆT ĐỐI KHÔNG tự ý tăng, giảm hay san điểm từ chủ đề này sang chủ đề khác.
 ${buildStrictCurriculumLockInstruction(subject, grade)}`,
         contents: buildClientContentsWithTextbookPdf(tradPromptText, textbookData),
@@ -744,19 +756,6 @@ ${buildStrictCurriculumLockInstruction(subject, grade)}`,
           }
         );
 
-        if (Array.isArray(parsedData.examPaper?.essayQuestions)) {
-          parsedData.examPaper.essayQuestions.forEach((eq: any) => {
-            if (isAnswerWithDiagram(eq, subject) && (!eq.answerImageSvg || !eq.answerImageSvg.includes('<svg'))) {
-              eq.answerImageSvg = generateSvgForQuestion(
-                `${eq.questionText || ''} ${eq.detailedSolution || ''}`,
-                eq.answerImageDescription || eq.imageDescription || '',
-                subject,
-                grade
-              );
-              eq.answerImageDescription = eq.answerImageDescription || `Hình vẽ đáp án Câu ${eq.questionNumber}`;
-            }
-          });
-        }
         parsedData.examPaper = await repairExamDiagramsUsingCaller(
           parsedData.examPaper,
           subject || '',
@@ -776,7 +775,9 @@ ${buildStrictCurriculumLockInstruction(subject, grade)}`,
             return r.ok ? r.dataUrl || null : null;
           }
         );
-        parsedData.examPaper = sanitizeExamObject(parsedData.examPaper);
+        parsedData.examPaper = sanitizeExamObject(
+          fillMissingAnswerDiagramsOnExam(parsedData.examPaper, subject || '', grade || '')
+        );
       }
       return { ok: true, status: 200, data: { success: true, data: parsedData } };
     }
@@ -917,19 +918,6 @@ ${buildStrictCurriculumLockInstruction(subject, grade)}`,
         },
         titleInfo
       );
-      if (Array.isArray(parsedData.essayQuestions)) {
-        parsedData.essayQuestions.forEach((eq: any) => {
-          if (isAnswerWithDiagram(eq, subject) && (!eq.answerImageSvg || !eq.answerImageSvg.includes('<svg'))) {
-            eq.answerImageSvg = generateSvgForQuestion(
-              `${eq.questionText || ''} ${eq.detailedSolution || ''}`,
-              eq.answerImageDescription || eq.imageDescription || '',
-              subject,
-              grade
-            );
-            eq.answerImageDescription = eq.answerImageDescription || `Hình vẽ đáp án Câu ${eq.questionNumber}`;
-          }
-        });
-      }
       const repairedPaper = await repairExamDiagramsUsingCaller(
         parsedData,
         subject || '',
@@ -949,7 +937,7 @@ ${buildStrictCurriculumLockInstruction(subject, grade)}`,
           return r.ok ? r.dataUrl || null : null;
         }
       );
-      return { ok: true, status: 200, data: { success: true, data: sanitizeExamObject(repairedPaper) } };
+      return { ok: true, status: 200, data: { success: true, data: sanitizeExamObject(fillMissingAnswerDiagramsOnExam(repairedPaper, subject || '', grade || '')) } };
     }
 
     // 7. CV 7991 Matrix generation
@@ -958,7 +946,7 @@ ${buildStrictCurriculumLockInstruction(subject, grade)}`,
       const textbookNoteMatrix = buildTextbookReferenceInstruction(textbookData, subject, grade);
       const matrixPromptText = `Môn: ${subject} - Lớp: ${grade} - Kì thi: ${examType || 'Cuối học kì 1'} - Thời gian: ${duration || 90} phút - Trường: ${schoolName || ''}\nChủ đề: ${topics ? JSON.stringify(topics) : 'Tự động theo SGK GDPT 2018'}\nPhân phối: ${distributionPreference || ''}\nYêu cầu thêm: ${additionalRequirements || ''}${textbookNoteMatrix ? `\n\n${textbookNoteMatrix}` : ''}`;
       const response = await callClientGeminiWithFallback(ai, {
-        systemInstruction: `Bạn là chuyên gia khảo thí Bộ GD&ĐT Việt Nam. Tạo Ma trận và Bản đặc tả đề kiểm tra định kì theo Công văn 7991/BGDĐT-GDTrH với đầy đủ 3 mức độ Nhận biết, Thông hiểu, Vận dụng trong learningObjectives.
+        systemInstruction: `Bạn là chuyên gia khảo thí Bộ GD&ĐT Việt Nam. Tạo Ma trận và Bản đặc tả đề kiểm tra định kì theo Công văn 7991/BGDĐT-GDTrH với đầy đủ 3 mức độ Nhận biết, Thông hiểu, Vận dụng trong learningObjectives bằng ngôn ngữ phổ thông cụ thể, dễ hiểu theo SGK hiện hành (cấm văn phong hàn lâm hay nhầm môn/lớp).
 ${buildStrictCurriculumLockInstruction(subject, grade)}`,
         contents: buildClientContentsWithTextbookPdf(matrixPromptText, textbookData),
         responseMimeType: 'application/json',
@@ -1079,9 +1067,9 @@ ${buildStrictCurriculumLockInstruction(subject, grade)}`,
         examCodes.map(async (code) => {
           const paperPromptText = `Mã đề: ${code}\nMôn: ${subject} - Lớp: ${grade}\nMa trận & Đặc tả:\n${JSON.stringify(plan)}${textbookNotePaper ? `\n\n${textbookNotePaper}` : ''}`;
           const response = await callClientGeminiWithFallback(ai, {
-            systemInstruction: `Bạn là chuyên gia khảo thí Bộ GD&ĐT Việt Nam. Biên soạn Đề kiểm tra định kì theo Công văn 7991/BGDĐT-GDTrH kèm đáp án và lời giải tự luận chi tiết cụ thể (detailedSolution liệt kê trực tiếp đầy đủ nội dung câu trả lời, kèm answerImageSvg nếu câu hỏi yêu cầu vẽ hình).
+            systemInstruction: `Bạn là chuyên gia khảo thí Bộ GD&ĐT Việt Nam. Biên soạn Đề kiểm tra định kì theo Công văn 7991/BGDĐT-GDTrH kèm đáp án và lời giải tự luận chi tiết cụ thể (detailedSolution liệt kê trực tiếp đầy đủ nội dung câu trả lời, kèm answerImageSvg & answerImageDescription nếu câu hỏi yêu cầu vẽ hình/dựng ảnh/sơ đồ/đồ thị/bảng biến thiên).
 ${buildStrictCurriculumLockInstruction(subject, grade)}
-QUY TẮC HÌNH VẼ: Nếu câu hỏi có hình vẽ/đồ thị/sơ đồ/hình học, đặt hasImage: true và vẽ mã <svg width="420" height="250" viewBox="0 0 420 250" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">...</svg> khớp 100% dữ kiện, tên đỉnh và tọa độ của câu hỏi (KHÔNG dùng scaleY(-1)).`,
+QUY TẮC HÌNH VẼ: Nếu câu hỏi có hình vẽ/đồ thị/sơ đồ/hình học, đặt hasImage: true và vẽ mã <svg width="420" height="250" viewBox="0 0 420 250" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">...</svg> khớp 100% dữ kiện, tên đỉnh và tọa độ của câu hỏi (KHÔNG dùng scaleY(-1), KHÔNG dùng thực thể HTML &deg;/&times;/&nbsp; mà viết thẳng Unicode ° × ≤ ≥ Ω Δ, dùng font-family="Times New Roman, serif").`,
             contents: buildClientContentsWithTextbookPdf(paperPromptText, textbookData),
             responseMimeType: 'application/json',
           });
@@ -1089,19 +1077,6 @@ QUY TẮC HÌNH VẼ: Nếu câu hỏi có hình vẽ/đồ thị/sơ đồ/hìn
           parsedExam.examCode = code;
           parsedExam.subject = subject;
           parsedExam.grade = grade;
-          if (parsedExam.part4?.questions && Array.isArray(parsedExam.part4.questions)) {
-            parsedExam.part4.questions.forEach((eq: any) => {
-              if (isAnswerWithDiagram(eq, subject) && (!eq.answerImageSvg || !eq.answerImageSvg.includes('<svg'))) {
-                eq.answerImageSvg = generateSvgForQuestion(
-                  `${eq.questionText || ''} ${eq.detailedSolution || ''}`,
-                  eq.answerImageDescription || eq.imageDescription || '',
-                  subject,
-                  grade
-                );
-                eq.answerImageDescription = eq.answerImageDescription || `Hình vẽ đáp án Câu ${eq.questionNumber}`;
-              }
-            });
-          }
           const repaired = await repairExamDiagramsUsingCaller(
             sanitizeExamObject(parsedExam),
             subject,
@@ -1121,7 +1096,7 @@ QUY TẮC HÌNH VẼ: Nếu câu hỏi có hình vẽ/đồ thị/sơ đồ/hìn
               return r.ok ? r.dataUrl || null : null;
             }
           );
-          return sanitizeExamObject(repaired);
+          return sanitizeExamObject(fillMissingAnswerDiagramsOnExam(repaired, subject, grade));
         })
       );
 
@@ -1435,25 +1410,12 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
           }
         );
 
-        if (normalizedItem?.part4?.questions && Array.isArray(normalizedItem.part4.questions)) {
-          normalizedItem.part4.questions.forEach((eq: any) => {
-            if (isAnswerWithDiagram(eq, subject) && (!eq.answerImageSvg || !eq.answerImageSvg.includes('<svg'))) {
-              eq.answerImageSvg = generateSvgForQuestion(
-                `${eq.questionText || ''} ${eq.detailedSolution || ''} ${(eq.guideSteps || []).map((s: any) => s.stepText).join(' ')}`,
-                eq.answerImageDescription || eq.imageDescription || '',
-                subject,
-                grade
-              );
-              eq.answerImageDescription = eq.answerImageDescription || `Hình vẽ đáp án Câu ${eq.questionNumber}`;
-            }
-          });
-        }
         return sanitizeExamObject(normalizedItem);
       });
 
       const repairedExams = await Promise.all(
-        finalExams.map((ex: any) =>
-          repairExamDiagramsUsingCaller(
+        finalExams.map(async (ex: any) => {
+          const rep = await repairExamDiagramsUsingCaller(
             ex,
             subject,
             grade,
@@ -1471,8 +1433,9 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
               const r = await generateGoogleEducationalImage(ai, opts);
               return r.ok ? r.dataUrl || null : null;
             }
-          )
-        )
+          );
+          return sanitizeExamObject(fillMissingAnswerDiagramsOnExam(rep, subject, grade));
+        })
       );
 
       return {
@@ -1632,28 +1595,31 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
           });
 
           const parsed = safeParseJsonText(response.text || '{}', {});
-          const finalized = finalizeGeneratedMatrixExam(parsed, analysis, config, code);
+          const finalized = finalizeGeneratedMatrixExam(parsed, analysis, config, code, {
+            skipAnswerSvgFallback: config?.generateDiagrams !== false,
+          });
           if (config?.generateDiagrams !== false) {
+            const rep = await repairExamDiagramsUsingCaller(
+              finalized,
+              config?.subject || '',
+              config?.grade || '',
+              async (opts) => {
+                const r = await callClientGeminiWithFallback(ai, {
+                  systemInstruction: opts.systemInstruction,
+                  contents: opts.contents,
+                  responseMimeType: 'application/json',
+                  responseSchema: opts.responseSchema,
+                  preferredModel: 'gemini-3.1-pro-preview',
+                });
+                return safeParseJsonText(r.text || '[]', []);
+              },
+              async (opts) => {
+                const r = await generateGoogleEducationalImage(ai, opts);
+                return r.ok ? r.dataUrl || null : null;
+              }
+            );
             return sanitizeExamObject(
-              await repairExamDiagramsUsingCaller(
-                finalized,
-                config?.subject || '',
-                config?.grade || '',
-                async (opts) => {
-                  const r = await callClientGeminiWithFallback(ai, {
-                    systemInstruction: opts.systemInstruction,
-                    contents: opts.contents,
-                    responseMimeType: 'application/json',
-                    responseSchema: opts.responseSchema,
-                    preferredModel: 'gemini-3.1-pro-preview',
-                  });
-                  return safeParseJsonText(r.text || '[]', []);
-                },
-                async (opts) => {
-                  const r = await generateGoogleEducationalImage(ai, opts);
-                  return r.ok ? r.dataUrl || null : null;
-                }
-              )
+              fillMissingAnswerDiagramsOnExam(rep, config?.subject || '', config?.grade || '')
             );
           }
           return finalized;

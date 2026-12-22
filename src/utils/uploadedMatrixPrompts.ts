@@ -563,9 +563,9 @@ QUY TẮC TUYỆT ĐỐI BẮT BUỘC:
    - ${
      config.generateDiagrams
        ? `Nếu câu hỏi có dữ kiện phụ thuộc vào hình vẽ (đồ thị cho sẵn, hình học, mạch điện, thấu kính, thí nghiệm...), đặt hasImage: true, mô tả imageDescription và xuất mã SVG HOÀN CHỈNH (<svg width="440" height="270" viewBox="0 0 440 270" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">...</svg>).
-       + MỌI hình vẽ SVG BẮT BUỘC phải hiển thị ĐẦY ĐỦ dữ kiện chữ và số bằng thẻ <text> (tên trục kèm đơn vị như t (h), s (km), các mốc số 0, 1, 2, 3, 4..., 10, 20, 30..., đường gióng nét đứt, tên đỉnh A, B, C, ký hiệu điện trở/ampe kế...). TUYỆT ĐỐI KHÔNG xuất hình SVG chỉ có trục/nét vẽ trơ trọi mà không có số liệu!
+       + MỌI hình vẽ SVG BẮT BUỘC phải hiển thị ĐẦY ĐỦ dữ kiện chữ và số bằng thẻ <text> (tên trục kèm đơn vị như t (h), s (km), các mốc số cụ thể, đường gióng nét đứt, tên đỉnh A, B, C, số đo góc °, tiêu cự f, điện trở R1/R2...). TUYỆT ĐỐI KHÔNG dùng thực thể HTML (&deg;, &nbsp;, &times;) mà viết thẳng Unicode (° × − ≤ ≥ Ω Δ → ₂ ²), dùng font-family="Times New Roman, serif" (không lồng nháy đơn). TUYỆT ĐỐI KHÔNG xuất hình SVG chỉ có trục/nét vẽ trơ trọi mà không có số liệu!
        + TUYỆT ĐỐI KHÔNG dùng scale(1, -1) hay scaleY(-1); trục tung SVG y tăng từ trên xuống dưới (giá trị lớn ở y nhỏ).
-       + Nếu câu hỏi tự luận yêu cầu học sinh TỰ VẼ đồ thị/hình chiếu/mạch điện từ lời văn (vd: "Hãy vẽ đồ thị quãng đường - thời gian..."), KHÔNG hiển thị hình đáp án trong đề bài (hasImage: false), mà BẮT BUỘC vẽ hình đáp án hoàn chỉnh kèm đầy đủ số liệu, lưới gióng trong trường answerImageSvg & answerImageDescription!`
+       + Nếu câu hỏi tự luận yêu cầu học sinh TỰ VẼ hoặc DỰNG đồ thị/hình chiếu/mạch điện/ảnh thấu kính/lực từ lời văn (vd: "Hãy vẽ đồ thị quãng đường - thời gian...", "Dựng ảnh...", "Biểu diễn lực..."), KHÔNG hiển thị hình đáp án trong đề bài (hasImage: false), mà BẮT BUỘC vẽ hình ĐÁP ÁN HOÀN CHỈNH khớp 100% số liệu đề bài và lời giải trong trường answerImageSvg & answerImageDescription!`
        : 'Hạn chế tối đa câu hỏi phụ thuộc vào hình vẽ phức tạp; chỉ đặt hasImage: false trừ khi thực sự cần thiết.'
    }
 
@@ -651,29 +651,52 @@ ${analysis.referenceSummary ? `\n=== TÓM TẮT TÀI LIỆU THAM KHẢO ===\n${a
   return parts;
 }
 
+export function fillMissingAnswerDiagramsOnExam<T extends Record<string, any>>(
+  exam: T,
+  subject = '',
+  grade = ''
+): T {
+  const applyOnList = (list: any[] | undefined) => {
+    if (!Array.isArray(list)) return;
+    list.forEach((eq: any) => {
+      if (
+        eq &&
+        isAnswerWithDiagram(eq, subject) &&
+        (!eq.answerImageUrl || String(eq.answerImageUrl).trim().length <= 5) &&
+        (!eq.answerImageSvg || !String(eq.answerImageSvg).includes('<svg'))
+      ) {
+        const fallbackSvg = generateSvgForQuestion(
+          `${eq.questionText || ''} ${eq.detailedSolution || ''} ${(eq.guideSteps || []).map((s: any) => s.stepText).join(' ')}`,
+          eq.answerImageDescription || eq.imageDescription || '',
+          subject,
+          grade
+        );
+        if (fallbackSvg) {
+          eq.answerImageSvg = fallbackSvg;
+          eq.answerImageDescription = eq.answerImageDescription || `Hình vẽ đáp án Câu ${eq.questionNumber}`;
+        }
+      }
+    });
+  };
+  applyOnList((exam as any)?.part4?.questions);
+  applyOnList((exam as any)?.essayQuestions);
+  return exam;
+}
+
 export function finalizeGeneratedMatrixExam(
   parsedExam: any,
   analysis: UploadedMatrixAnalysis,
   config: MatrixExamGenerationConfig,
-  examCode: string
+  examCode: string,
+  options?: { skipAnswerSvgFallback?: boolean }
 ): GeneratedExamPaper {
   const withCode = {
     ...(parsedExam || {}),
     examCode,
   };
 
-  if (withCode.part4?.questions && Array.isArray(withCode.part4.questions)) {
-    withCode.part4.questions.forEach((eq: any) => {
-      if (isAnswerWithDiagram(eq, config.subject) && (!eq.answerImageSvg || !eq.answerImageSvg.includes('<svg'))) {
-        eq.answerImageSvg = generateSvgForQuestion(
-          `${eq.questionText || ''} ${eq.detailedSolution || ''} ${(eq.guideSteps || []).map((s: any) => s.stepText).join(' ')}`,
-          eq.answerImageDescription || eq.imageDescription || '',
-          config.subject,
-          config.grade
-        );
-        eq.answerImageDescription = eq.answerImageDescription || `Hình vẽ đáp án Câu ${eq.questionNumber}`;
-      }
-    });
+  if (!options?.skipAnswerSvgFallback) {
+    fillMissingAnswerDiagramsOnExam(withCode, config.subject, config.grade);
   }
 
   const enforced = enforceUploadedMatrixCompliance(withCode as GeneratedExamPaper, analysis, config);

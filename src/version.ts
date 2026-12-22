@@ -1,5 +1,5 @@
-export const APP_VERSION = '1.2.2';
-export const APP_RELEASE_DATE = '2026-12-17';
+export const APP_VERSION = '1.2.3';
+export const APP_RELEASE_DATE = '2026-12-22';
 export const APP_BUILD_NAME = 'BHT MATRIX • Phiên bản GDPT 2018 • Web & Windows';
 
 /**
@@ -10,10 +10,10 @@ export const APP_BUILD_NAME = 'BHT MATRIX • Phiên bản GDPT 2018 • Web & W
 export const DEFAULT_GITHUB_REPO = 'khtntn01/MA_TRAN';
 
 export const APP_CHANGELOG: string[] = [
-  'Đổi tên chính thức phần mềm thành BHT MATRIX trên giao diện, cửa sổ ứng dụng, biểu tượng Desktop và bộ cài đặt Windows.',
-  'Khắc phục triệt để lỗi không tạo biểu tượng lối tắt tiếng Việt ngoài màn hình Desktop & Start Menu khi cài đặt trên Windows.',
-  'Gắn sẵn địa chỉ cập nhật tự động từ GitHub (khtntn01/MA_TRAN) ngay trong bộ cài đặt.',
-  'Hỗ trợ tải Sách giáo khoa dung lượng lớn (tối đa 300MB) và tối ưu trình chiếu màn hình lớn (Zoom 130%, F11).',
+  'Chuẩn hóa Bản đặc tả CT GDPT 2018 đúng từng môn học, khối lớp (Công nghệ 6–8, Tin học 6–9, Toán, KHTN...) và bỏ từ ngữ hàn lâm.',
+  'Khắc phục triệt để lỗi xuất file Word (.docx) bị mất hình vẽ SVG hoặc ảnh web ngoài (chuẩn hóa XML SVG và bổ sung proxy tải ảnh).',
+  'Nâng cao độ chính xác của hình vẽ đề bài (đồ thị s-t, quang học, mạch điện, lực, hóa học, bảng biến thiên) khớp 100% số liệu đề.',
+  'Tự động bổ sung hình vẽ minh họa chi tiết cho phần Đáp án tự luận và cho phép chỉnh sửa hình đáp án trên cả 4 menu.',
 ];
 
 export const UPDATE_MANIFEST_STORAGE_KEY = 'matrix_app_update_manifest_url';

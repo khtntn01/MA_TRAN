@@ -52,6 +52,60 @@ export function fixVietnameseText(str: string): string {
  * 2. Khắc phục lỗi lộn ngược chữ và số khi mô hình dùng transform scale(1, -1)
  * 3. Đảm bảo toàn bộ chữ (tên trục, tên điểm, số liệu) hiển thị đúng font Times New Roman và chuẩn tiếng Việt
  */
+const SVG_HTML_NAMED_ENTITIES: Record<string, string> = {
+  deg: '°',
+  nbsp: ' ',
+  times: '×',
+  divide: '÷',
+  minus: '−',
+  plusmn: '±',
+  le: '≤',
+  ge: '≥',
+  ne: '≠',
+  approx: '≈',
+  infin: '∞',
+  rarr: '→',
+  larr: '←',
+  harr: '↔',
+  uarr: '↑',
+  darr: '↓',
+  alpha: 'α',
+  beta: 'β',
+  gamma: 'γ',
+  delta: 'δ',
+  Delta: 'Δ',
+  theta: 'θ',
+  lambda: 'λ',
+  mu: 'μ',
+  pi: 'π',
+  phi: 'φ',
+  omega: 'ω',
+  Omega: 'Ω',
+  rho: 'ρ',
+  sigma: 'σ',
+  radic: '√',
+  sup2: '²',
+  sup3: '³',
+  perp: '⊥',
+  ang: '∠',
+  middot: '·',
+  bull: '•',
+  hellip: '…',
+  ndash: '–',
+  mdash: '—',
+};
+
+function decodeSvgHtmlNamedEntities(input: string): string {
+  return input.replace(/&([a-zA-Z0-9]+);/g, (full, name) => {
+    if (name === 'amp' || name === 'lt' || name === 'gt' || name === 'quot' || name === 'apos') {
+      return full;
+    }
+    return Object.prototype.hasOwnProperty.call(SVG_HTML_NAMED_ENTITIES, name)
+      ? SVG_HTML_NAMED_ENTITIES[name]
+      : full;
+  });
+}
+
 export function sanitizeAndFixSvg(svgStr: string): string {
   if (!svgStr) return '';
   let clean = svgStr.trim();
@@ -72,6 +126,23 @@ export function sanitizeAndFixSvg(svgStr: string): string {
     clean = clean.substring(0, end + 6);
   }
 
+  // Chuyển đổi các thực thể HTML sang Unicode chuẩn và loại bỏ thẻ HTML rác gây lỗi XML parser
+  clean = decodeSvgHtmlNamedEntities(clean)
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<\/br>/gi, ' ')
+    .replace(/<hr\s*\/?>/gi, '');
+
+  // Tránh tainted canvas khi render SVG sang PNG bằng cách gỡ external URL bên trong <svg>
+  clean = clean
+    .replace(/@import\s+[^;]+;/gi, '')
+    .replace(/\burl\(\s*["']?https?:\/\/[^)]+["']?\s*\)/gi, 'none');
+
+  // Chuẩn hóa viewBox nếu mô hình dùng dấu phẩy thay vì dấu cách
+  clean = clean.replace(
+    /viewBox\s*=\s*["']\s*([\d.-]+)\s*[,\s]\s*([\d.-]+)\s*[,\s]\s*([\d.-]+)\s*[,\s]\s*([\d.-]+)\s*["']/i,
+    'viewBox="$1 $2 $3 $4"'
+  );
+
   // Trích xuất kích thước viewBox để luôn đảm bảo thẻ <svg> có width và height rõ ràng (tránh lỗi 0-sized canvas khi xuất Word)
   let vbWidth = 420;
   let vbHeight = 260;
@@ -81,14 +152,22 @@ export function sanitizeAndFixSvg(svgStr: string): string {
     vbHeight = Math.max(60, Math.round(parseFloat(vbMatch[4]) || 260));
   }
 
+  const usesXlink = /\bxlink:/i.test(clean);
+
   // 1. Chuẩn hóa thẻ gốc <svg> để TUYỆT ĐỐI KHÔNG BỊ TRÙNG LẶP thuộc tính width/height/xmlns (gây lỗi XML parser khi xuất file Word)
   clean = clean.replace(/<svg\b([^>]*)>/i, (_m, attrs) => {
     let a = attrs;
     // Gỡ bỏ mọi width, height cũ (kể cả dạng % hay auto) để thay bằng số pixel cố định
-    a = a.replace(/\bwidth\s*=\s*["'][^"']*["']/gi, '');
-    a = a.replace(/\bheight\s*=\s*["'][^"']*["']/gi, '');
-    if (!a.includes('xmlns=')) {
+    a = a.replace(/\bwidth\s*=\s*(?:"[^"]*"|'[^']*')/gi, '');
+    a = a.replace(/\bheight\s*=\s*(?:"[^"]*"|'[^']*')/gi, '');
+    if (!/\bviewBox\s*=/i.test(a)) {
+      a += ` viewBox="0 0 ${vbWidth} ${vbHeight}"`;
+    }
+    if (!/\bxmlns\s*=/i.test(a)) {
       a += ' xmlns="http://www.w3.org/2000/svg"';
+    }
+    if (usesXlink && !/\bxmlns:xlink\s*=/i.test(a)) {
+      a += ' xmlns:xlink="http://www.w3.org/1999/xlink"';
     }
     return `<svg width="${vbWidth}" height="${vbHeight}" ${a.trim()}>`;
   });
@@ -96,18 +175,17 @@ export function sanitizeAndFixSvg(svgStr: string): string {
   // 2. Chuẩn hóa tiếng Việt NFC cho toàn bộ nội dung text trong SVG
   clean = fixVietnameseText(clean);
 
-  // 3. Khắc phục lỗi ký tự đặc biệt (&, <) bên trong thẻ <text> làm hỏng định dạng XML của SVG
-  clean = clean.replace(/<text\b([^>]*)>([\s\S]*?)<\/text>/gi, (_match, attrs, content) => {
-    let safeContent = content;
-    safeContent = safeContent.replace(/&(?!(amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/g, '&amp;');
-    safeContent = safeContent.replace(/<(?!\/?(?:tspan|text|style)\b)/gi, '&lt;');
-    return `<text${attrs}>${safeContent}</text>`;
+  // 3. Thoát ký tự & và < bên trong nội dung thẻ <text>, <tspan> và các thuộc tính để XML parser không bao giờ gãy
+  clean = clean.replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/g, '&amp;');
+  clean = clean.replace(/<(text|tspan|title|desc)\b([^>]*)>([\s\S]*?)<\/\1>/gi, (_match, tag, attrs, content) => {
+    const safeContent = String(content).replace(/<(?!\/?(?:tspan|text|style|title|desc)\b)/gi, '&lt;');
+    return `<${tag}${attrs}>${safeContent}</${tag}>`;
   });
 
   // 4. Chèn style nhúng trực tiếp vào SVG để bảo đảm mọi viewer/canvas/Word đều nhận font Times New Roman
   const styleBlock = `<style>
     text, tspan {
-      font-family: 'Times New Roman', 'Tinos', 'Noto Serif', Times, serif !important;
+      font-family: Times New Roman, Tinos, Noto Serif, Times, serif !important;
     }
   </style>`;
   if (!clean.includes('<style>')) {
@@ -205,16 +283,63 @@ export function sanitizeAndFixSvg(svgStr: string): string {
     });
   }
 
-  // 7. Đảm bảo toàn bộ thẻ <text> có font-family Times New Roman chuẩn
+  // 7. Đảm bảo toàn bộ thẻ <text> có font-family Times New Roman chuẩn (xử lý an toàn cả dấu nháy đơn bên trong dấu nháy kép)
   clean = clean.replace(/<text\b([^>]*)>/gi, (_m, attrs) => {
     let newAttrs = attrs;
-    if (newAttrs.includes('font-family=')) {
-      newAttrs = newAttrs.replace(/font-family\s*=\s*["'][^"']*["']/i, 'font-family="\'Times New Roman\', \'Tinos\', serif"');
+    if (/\bfont-family\s*=/i.test(newAttrs)) {
+      newAttrs = newAttrs.replace(/\bfont-family\s*=\s*(?:"[^"]*"|'[^']*')/i, 'font-family="Times New Roman, Tinos, serif"');
     } else {
-      newAttrs += ' font-family="\'Times New Roman\', \'Tinos\', serif"';
+      newAttrs += ' font-family="Times New Roman, Tinos, serif"';
     }
     return `<text${newAttrs}>`;
   });
+
+  return clean;
+}
+
+/**
+ * Chuẩn hóa SVG thành chuỗi XML hợp lệ 100% để nạp vào Image('image/svg+xml') khi xuất Word .docx.
+ * Nếu chuỗi SVG có lỗi cú pháp XML (do AI sinh theo kiểu HTML5 như thiếu dấu đóng thẻ, trùng thuộc tính),
+ * tự động chuyển qua trình phân tích HTML5 + XMLSerializer trong trình duyệt để xuất XML chuẩn.
+ */
+export function serializeSvgForXml(svgStr: string): string {
+  const clean = sanitizeAndFixSvg(svgStr);
+  if (!clean) return '';
+  if (typeof DOMParser === 'undefined' || typeof document === 'undefined' || typeof XMLSerializer === 'undefined') {
+    return clean;
+  }
+
+  try {
+    const xmlDoc = new DOMParser().parseFromString(clean, 'image/svg+xml');
+    const hasParserError = xmlDoc.getElementsByTagName('parsererror').length > 0;
+    const rootTag = xmlDoc.documentElement?.tagName?.toLowerCase();
+    if (!hasParserError && rootTag === 'svg') {
+      return new XMLSerializer().serializeToString(xmlDoc.documentElement);
+    }
+  } catch {
+    // Fallback sang HTML5 parser bên dưới
+  }
+
+  try {
+    const container = document.createElement('div');
+    container.innerHTML = clean;
+    const svgEl = container.querySelector('svg');
+    if (svgEl) {
+      if (!svgEl.getAttribute('xmlns')) {
+        svgEl.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      }
+      if (/\bxlink:/i.test(svgEl.innerHTML) && !svgEl.getAttribute('xmlns:xlink')) {
+        svgEl.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
+      }
+      if (!svgEl.getAttribute('width') || !svgEl.getAttribute('height')) {
+        svgEl.setAttribute('width', '420');
+        svgEl.setAttribute('height', '260');
+      }
+      return new XMLSerializer().serializeToString(svgEl);
+    }
+  } catch {
+    // Fallback giữ nguyên chuỗi đã làm sạch
+  }
 
   return clean;
 }
@@ -483,7 +608,7 @@ export function isAnswerWithDiagram(
   const combined = `${q.questionText || ''} ${q.detailedSolution || ''} ${q.answerImageDescription || ''} ${stepsText}`.toLowerCase();
 
   return (
-    /(?:vẽ\s*(?:các\s*)?hình\s*chiếu|hình\s*chiếu\s*(?:đứng|bằng|cạnh|vuông\s*góc)|vẽ\s*sơ\s*đồ|vẽ\s*mạch\s*điện|vẽ\s*đồ\s*thị|vẽ\s*biểu\s*đồ|vẽ\s*ảnh|vẽ\s*tia\s*(?:sáng|phản\s*xạ|khúc\s*xạ)|vẽ\s*đường\s*truyền|biểu\s*diễn\s*(?:các\s*)?lực|vẽ\s*vectơ\s*lực|vẽ\s*mô\s*hình\s*nguyên\s*tử|sơ\s*đồ\s*cấu\s*tạo\s*nguyên\s*tử|vẽ\s*hình\s*(?:chóp|lăng\s*trụ|tam\s*giác|tròn|minh\s*họa)|lập\s*bảng\s*biến\s*thiên|vẽ\s*bảng\s*biến\s*thiên)/i.test(
+    /(?:vẽ\s*(?:các\s*|3\s*|ba\s*)?hình\s*chiếu|hình\s*chiếu\s*(?:đứng|bằng|cạnh|vuông\s*góc)|vẽ\s*(?:lại\s*)?sơ\s*đồ|hoàn\s*thành\s*sơ\s*đồ|vẽ\s*(?:lại\s*)?mạch\s*điện|mắc\s*mạch\s*điện|thiết\s*kế\s*mạch\s*điện|sơ\s*đồ\s*nguyên\s*lí|vẽ\s*đồ\s*thị|vẽ\s*parabol|vẽ\s*đường\s*thẳng\s*\(d\)|vẽ\s*\(p\)|vẽ\s*biểu\s*đồ|lập\s*biểu\s*đồ|vẽ\s*ảnh|dựng\s*ảnh|xác\s*định\s*vị\s*trí\s*ảnh|vẽ\s*(?:tiếp\s*)?tia\s*(?:sáng|tới|ló|phản\s*xạ|khúc\s*xạ)|vẽ\s*đường\s*truyền|biểu\s*diễn\s*(?:các\s*|vectơ\s*)?lực|vẽ\s*(?:các\s*)?(?:vectơ\s*)?lực|phân\s*tích\s*lực|vẽ\s*mô\s*hình\s*(?:vỏ\s*)?nguyên\s*tử|sơ\s*đồ\s*cấu\s*tạo\s*nguyên\s*tử|vẽ\s*hình(?:\s*(?:chóp|lăng\s*trụ|tam\s*giác|tròn|bình\s*hành|thoi|thang|vuông|chữ\s*nhật|minh\s*họa))?|dựng\s*hình|vẽ\s*đường\s*cao|vẽ\s*tiếp\s*tuyến|biểu\s*diễn\s*(?:trên\s*trục\s*số|trên\s*hệ\s*trục|miền\s*nghiệm)|lập\s*bảng\s*biến\s*thiên|vẽ\s*bảng\s*biến\s*thiên|lập\s*bảng\s*xét\s*dấu)/i.test(
       combined
     )
   );
@@ -609,14 +734,56 @@ export function generateSvgForQuestion(
 </svg>`;
   }
 
-  // 0.2. BIỂU DIỄN LỰC / VECTƠ LỰC (KHTN 6, Vật lí 8, 10)
+  // 0.2. BIỂU DIỄN LỰC / VECTƠ LỰC (KHTN 6, Vật lí 8, 10) - phân tích đúng tên lực, độ lớn & tỉ xích thực tế
   if (
     combined.includes('biểu diễn lực') ||
     combined.includes('vectơ lực') ||
     combined.includes('tỉ xích') ||
-    (combined.includes('trọng lực') && combined.includes('vẽ'))
+    (combined.includes('trọng lực') && (combined.includes('vẽ') || combined.includes('biểu diễn'))) ||
+    combined.includes('vẽ lực')
   ) {
-    return `<svg width="420" height="230" viewBox="0 0 420 230" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">
+    const scaleMatch = questionText.match(/tỉ\s*xích[^.\n]{0,40}?(\d+(?:[.,]\d+)?)\s*N\b/i);
+    const weightMatch = questionText.match(/(?:trọng\s*(?:lực|lượng)|P)\s*(?:là|bằng|=|có\s*độ\s*lớn)?\s*(\d+(?:[.,]\d+)?)\s*N\b/i);
+    const pullMatch = questionText.match(/(?:lực\s*(?:kéo|đẩy|căng|tác\s*dụng)|F(?:_?\w+)?)\s*(?:là|bằng|=|có\s*độ\s*lớn)?\s*(\d+(?:[.,]\d+)?)\s*N\b/i);
+    const pVal = weightMatch ? parseFloat(weightMatch[1].replace(',', '.')) : 0;
+    const fVal = pullMatch ? parseFloat(pullMatch[1].replace(',', '.')) : 0;
+    const scaleVal = scaleMatch
+      ? parseFloat(scaleMatch[1].replace(',', '.'))
+      : pVal > 0 && pVal % 10 === 0
+      ? Math.max(5, Math.round(pVal / 3 / 5) * 5 || 10)
+      : fVal > 0 && fVal % 5 === 0
+      ? Math.max(5, Math.round(fVal / 3 / 5) * 5 || 10)
+      : 10;
+
+    const showPull = fVal > 0 || /kéo|đẩy|nằm\s*ngang|lực\s*f/i.test(questionText);
+    const showWeight = pVal > 0 || !showPull || /trọng\s*lực|trọng\s*lượng|hướng\s*xuống|\bP\b/i.test(questionText);
+    const pullLeft = /sang\s*trái|từ\s*phải\s*sang\s*trái/i.test(questionText);
+    const fTicks = showPull ? Math.min(4, Math.max(1, Math.round((fVal || scaleVal * 2) / scaleVal))) : 0;
+    const pTicks = showWeight ? Math.min(4, Math.max(1, Math.round((pVal || scaleVal * 2) / scaleVal))) : 0;
+    const segPx = 28;
+
+    const renderForceLine = (x1: number, y1: number, dx: number, dy: number, ticks: number, color: string, marker: string) => {
+      const x2 = x1 + dx * ticks * segPx;
+      const y2 = y1 + dy * ticks * segPx;
+      let tickMarks = '';
+      for (let i = 1; i < ticks; i++) {
+        const mx = x1 + dx * i * segPx;
+        const my = y1 + dy * i * segPx;
+        if (dx !== 0) {
+          tickMarks += `<line x1="${mx}" y1="${my - 4}" x2="${mx}" y2="${my + 4}" stroke="${color}" stroke-width="1.6"/>`;
+        } else {
+          tickMarks += `<line x1="${mx - 4}" y1="${my}" x2="${mx + 4}" y2="${my}" stroke="${color}" stroke-width="1.6"/>`;
+        }
+      }
+      return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="2.5" marker-end="url(#${marker})"/>${tickMarks}`;
+    };
+
+    const fLabel = fVal > 0 ? `F = ${fVal} N` : 'F';
+    const pLabel = pVal > 0 ? `P = ${pVal} N` : 'P';
+    const fEndX = 190 + (pullLeft ? -1 : 1) * fTicks * segPx;
+    const pEndY = 105 + pTicks * segPx;
+
+    return `<svg width="420" height="240" viewBox="0 0 420 240" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">
   <defs>
     <marker id="force-red" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1 L 8 5 L 0 9 z" fill="#dc2626"/>
@@ -625,93 +792,92 @@ export function generateSvgForQuestion(
       <path d="M 0 1 L 8 5 L 0 9 z" fill="#2563eb"/>
     </marker>
   </defs>
-  <style>
-    text { font-family: 'Times New Roman', 'Tinos', serif; fill: #0f172a; }
-  </style>
-  <rect x="15" y="10" width="390" height="210" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
-  <text x="210" y="32" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="middle">HÌNH BIỂU DIỄN CÁC LỰC TÁC DỤNG LÊN VẬT</text>
-
-  <!-- Mặt sàn nằm ngang -->
-  <line x1="50" y1="145" x2="360" y2="145" stroke="#334155" stroke-width="2.5"/>
-  <line x1="70" y1="145" x2="60" y2="157" stroke="#64748b" stroke-width="1.2"/>
-  <line x1="110" y1="145" x2="100" y2="157" stroke="#64748b" stroke-width="1.2"/>
-  <line x1="150" y1="145" x2="140" y2="157" stroke="#64748b" stroke-width="1.2"/>
-  <line x1="190" y1="145" x2="180" y2="157" stroke="#64748b" stroke-width="1.2"/>
-  <line x1="230" y1="145" x2="220" y2="157" stroke="#64748b" stroke-width="1.2"/>
-  <line x1="270" y1="145" x2="260" y2="157" stroke="#64748b" stroke-width="1.2"/>
-  <line x1="310" y1="145" x2="300" y2="157" stroke="#64748b" stroke-width="1.2"/>
-
-  <!-- Vật hình hộp chữ nhật -->
-  <rect x="145" y="85" width="90" height="60" rx="4" fill="#e2e8f0" stroke="#1e293b" stroke-width="2"/>
-  <circle cx="190" cy="115" r="3.5" fill="#0f172a"/>
-  <text x="178" y="112" font-size="12" font-weight="bold">G</text>
-
-  <!-- Lực kéo F nằm ngang từ trái sang phải (2 vạch tỉ xích) -->
-  <line x1="190" y1="115" x2="290" y2="115" stroke="#2563eb" stroke-width="2.5" marker-end="url(#force-blue)"/>
-  <line x1="240" y1="110" x2="240" y2="120" stroke="#2563eb" stroke-width="1.8"/>
-  <text x="295" y="110" font-size="13" font-weight="bold" fill="#2563eb">F⃗</text>
-
-  <!-- Trọng lực P thẳng đứng hướng xuống (2 vạch tỉ xích) -->
-  <line x1="190" y1="115" x2="190" y2="195" stroke="#dc2626" stroke-width="2.5" marker-end="url(#force-red)"/>
-  <line x1="185" y1="155" x2="195" y2="155" stroke="#dc2626" stroke-width="1.8"/>
-  <text x="202" y="198" font-size="13" font-weight="bold" fill="#dc2626">P⃗</text>
-
-  <!-- Tỉ xích chú giải -->
-  <rect x="285" y="155" width="105" height="50" rx="4" fill="#f8fafc" stroke="#cbd5e1"/>
-  <text x="337" y="172" font-size="11" font-weight="bold" text-anchor="middle">Tỉ xích:</text>
-  <line x1="295" y1="188" x2="345" y2="188" stroke="#0f172a" stroke-width="2"/>
-  <line x1="295" y1="183" x2="295" y2="193" stroke="#0f172a" stroke-width="1.5"/>
-  <line x1="345" y1="183" x2="345" y2="193" stroke="#0f172a" stroke-width="1.5"/>
-  <text x="368" y="192" font-size="11" font-weight="bold" text-anchor="middle">10 N</text>
+  <rect x="12" y="10" width="396" height="220" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="210" y="32" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="middle">BIỂU DIỄN CÁC LỰC TÁC DỤNG LÊN VẬT</text>
+  <line x1="45" y1="135" x2="365" y2="135" stroke="#334155" stroke-width="2.4"/>
+  <line x1="70" y1="135" x2="60" y2="147" stroke="#64748b" stroke-width="1.2"/>
+  <line x1="115" y1="135" x2="105" y2="147" stroke="#64748b" stroke-width="1.2"/>
+  <line x1="255" y1="135" x2="245" y2="147" stroke="#64748b" stroke-width="1.2"/>
+  <line x1="305" y1="135" x2="295" y2="147" stroke="#64748b" stroke-width="1.2"/>
+  <rect x="150" y="75" width="80" height="60" rx="4" fill="#e2e8f0" stroke="#1e293b" stroke-width="2"/>
+  <circle cx="190" cy="105" r="3.5" fill="#0f172a"/>
+  <text x="176" y="101" font-family="Times New Roman, Tinos, serif" font-size="12" font-weight="bold" fill="#0f172a">G</text>
+  ${showPull ? renderForceLine(190, 105, pullLeft ? -1 : 1, 0, fTicks, '#2563eb', 'force-blue') : ''}
+  ${showPull ? `<text x="${pullLeft ? fEndX - 6 : fEndX + 8}" y="101" font-family="Times New Roman, Tinos, serif" font-size="12" font-weight="bold" fill="#2563eb" text-anchor="${pullLeft ? 'end' : 'start'}">${fLabel}</text>` : ''}
+  ${showWeight ? renderForceLine(190, 105, 0, 1, pTicks, '#dc2626', 'force-red') : ''}
+  ${showWeight ? `<text x="200" y="${Math.min(222, pEndY + 4)}" font-family="Times New Roman, Tinos, serif" font-size="12" font-weight="bold" fill="#dc2626">${pLabel}</text>` : ''}
+  <rect x="285" y="160" width="110" height="54" rx="4" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="340" y="177" font-family="Times New Roman, Tinos, serif" font-size="11" font-weight="bold" text-anchor="middle" fill="#0f172a">Tỉ xích:</text>
+  <line x1="296" y1="196" x2="${296 + segPx}" y2="196" stroke="#0f172a" stroke-width="2"/>
+  <line x1="296" y1="191" x2="296" y2="201" stroke="#0f172a" stroke-width="1.5"/>
+  <line x1="${296 + segPx}" y1="191" x2="${296 + segPx}" y2="201" stroke="#0f172a" stroke-width="1.5"/>
+  <text x="${296 + segPx + 8}" y="200" font-family="Times New Roman, Tinos, serif" font-size="11" font-weight="bold" fill="#0f172a">${scaleVal} N</text>
 </svg>`;
   }
 
-  // 0.3. PHẢN XẠ ÁNH SÁNG QUA GƯƠNG PHẲNG (KHTN 7)
+  // 0.3. PHẢN XẠ ÁNH SÁNG QUA GƯƠNG PHẲNG (KHTN 7) - tính đúng góc tới i & góc phản xạ i' từ đề bài
   if (
     combined.includes('gương phẳng') ||
     combined.includes('tia phản xạ') ||
     combined.includes('định luật phản xạ') ||
     combined.includes('góc phản xạ')
   ) {
-    return `<svg width="420" height="230" viewBox="0 0 420 230" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">
+    let incAngle = 45;
+    const gHopMatch = questionText.match(/hợp\s*với\s*(?:mặt\s*)?gương[^0-9]{0,20}(\d{1,2})\s*(?:°|độ|deg)/i);
+    const gToiMatch = questionText.match(/(?:góc\s*tới|góc\s*phản\s*xạ|góc\s*SIN|góc\s*NIR)[^0-9]{0,18}(\d{1,2})\s*(?:°|độ|deg)/i);
+    const anyAngleMatch = questionText.match(/(\d{1,2})\s*(?:°|độ)/i);
+    if (gHopMatch) {
+      const a = parseInt(gHopMatch[1], 10);
+      if (a > 0 && a < 90) incAngle = 90 - a;
+    } else if (gToiMatch) {
+      const a = parseInt(gToiMatch[1], 10);
+      if (a > 0 && a < 90) incAngle = a;
+    } else if (anyAngleMatch) {
+      const a = parseInt(anyAngleMatch[1], 10);
+      if (a > 0 && a < 90) incAngle = a;
+    }
+    const rad = (incAngle * Math.PI) / 180;
+    const rayLen = 118;
+    const dx = Math.round(Math.sin(rad) * rayLen);
+    const dy = Math.round(Math.cos(rad) * rayLen);
+    const sx = 210 - dx;
+    const sy = 175 - dy;
+    const rx = 210 + dx;
+    const ry = 175 - dy;
+    const arcR = 36;
+    const ax1 = (210 - Math.sin(rad) * arcR).toFixed(1);
+    const ay1 = (175 - Math.cos(rad) * arcR).toFixed(1);
+    const ax2 = (210 + Math.sin(rad) * arcR).toFixed(1);
+    const ay2 = ay1;
+
+    return `<svg width="420" height="235" viewBox="0 0 420 235" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">
   <defs>
     <marker id="ray-arr" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1 L 8 5 L 0 9 z" fill="#dc2626"/>
     </marker>
   </defs>
-  <style>
-    text { font-family: 'Times New Roman', 'Tinos', serif; fill: #0f172a; }
-  </style>
-  <rect x="15" y="10" width="390" height="210" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
-  <text x="210" y="32" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="middle">HÌNH VẼ PHẢN XẠ ÁNH SÁNG QUA GƯƠNG PHẲNG</text>
-
-  <!-- Gương phẳng G nằm ngang tại y = 175 -->
-  <line x1="70" y1="175" x2="350" y2="175" stroke="#0f172a" stroke-width="2.5"/>
-  <line x1="90" y1="175" x2="82" y2="185" stroke="#64748b" stroke-width="1.2"/>
-  <line x1="130" y1="175" x2="122" y2="185" stroke="#64748b" stroke-width="1.2"/>
-  <line x1="170" y1="175" x2="162" y2="185" stroke="#64748b" stroke-width="1.2"/>
+  <rect x="12" y="10" width="396" height="215" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="210" y="32" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="middle">PHẢN XẠ ÁNH SÁNG QUA GƯƠNG PHẲNG (i = i' = ${incAngle}°)</text>
+  <line x1="65" y1="175" x2="355" y2="175" stroke="#0f172a" stroke-width="2.5"/>
+  <line x1="85" y1="175" x2="77" y2="185" stroke="#64748b" stroke-width="1.2"/>
+  <line x1="125" y1="175" x2="117" y2="185" stroke="#64748b" stroke-width="1.2"/>
+  <line x1="165" y1="175" x2="157" y2="185" stroke="#64748b" stroke-width="1.2"/>
   <line x1="210" y1="175" x2="202" y2="185" stroke="#64748b" stroke-width="1.2"/>
-  <line x1="250" y1="175" x2="242" y2="185" stroke="#64748b" stroke-width="1.2"/>
-  <line x1="290" y1="175" x2="282" y2="185" stroke="#64748b" stroke-width="1.2"/>
-  <line x1="330" y1="175" x2="322" y2="185" stroke="#64748b" stroke-width="1.2"/>
-  <text x="360" y="179" font-size="13" font-weight="bold">G</text>
-
-  <!-- Pháp tuyến IN vuông góc tại I(210, 175) -->
-  <line x1="210" y1="175" x2="210" y2="55" stroke="#475569" stroke-width="1.5" stroke-dasharray="5,4"/>
-  <text x="210" y="48" font-size="13" font-weight="bold" text-anchor="middle">N</text>
-  <text x="210" y="198" font-size="13" font-weight="bold" text-anchor="middle">I</text>
-
-  <!-- Tia tới SI và Tia phản xạ IR -->
-  <line x1="100" y1="75" x2="210" y2="175" stroke="#dc2626" stroke-width="2.2" marker-mid="url(#ray-arr)"/>
-  <line x1="210" y1="175" x2="320" y2="75" stroke="#dc2626" stroke-width="2.2" marker-end="url(#ray-arr)"/>
-  <text x="90" y="72" font-size="13" font-weight="bold" fill="#dc2626">S</text>
-  <text x="328" y="72" font-size="13" font-weight="bold" fill="#dc2626">R</text>
-
-  <!-- Cung góc tới i và góc phản xạ i' -->
-  <path d="M 185 152 A 35 35 0 0 1 210 140" fill="none" stroke="#2563eb" stroke-width="1.5"/>
-  <path d="M 210 140 A 35 35 0 0 1 235 152" fill="none" stroke="#16a34a" stroke-width="1.5"/>
-  <text x="193" y="135" font-size="12" font-weight="bold" fill="#2563eb">i</text>
-  <text x="223" y="135" font-size="12" font-weight="bold" fill="#16a34a">i'</text>
+  <line x1="255" y1="175" x2="247" y2="185" stroke="#64748b" stroke-width="1.2"/>
+  <line x1="295" y1="175" x2="287" y2="185" stroke="#64748b" stroke-width="1.2"/>
+  <line x1="335" y1="175" x2="327" y2="185" stroke="#64748b" stroke-width="1.2"/>
+  <text x="364" y="179" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold" fill="#0f172a">G</text>
+  <line x1="210" y1="175" x2="210" y2="52" stroke="#475569" stroke-width="1.5" stroke-dasharray="5,4"/>
+  <text x="210" y="47" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold" text-anchor="middle" fill="#0f172a">N</text>
+  <text x="210" y="198" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold" text-anchor="middle" fill="#0f172a">I</text>
+  <line x1="${sx}" y1="${sy}" x2="210" y2="175" stroke="#dc2626" stroke-width="2.2" marker-mid="url(#ray-arr)"/>
+  <line x1="210" y1="175" x2="${rx}" y2="${ry}" stroke="#dc2626" stroke-width="2.2" marker-end="url(#ray-arr)"/>
+  <text x="${sx - 10}" y="${sy - 3}" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold" fill="#dc2626">S</text>
+  <text x="${rx + 8}" y="${ry - 3}" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold" fill="#dc2626">R</text>
+  <path d="M ${ax1} ${ay1} A ${arcR} ${arcR} 0 0 1 210 139" fill="none" stroke="#2563eb" stroke-width="1.6"/>
+  <path d="M 210 139 A ${arcR} ${arcR} 0 0 1 ${ax2} ${ay2}" fill="none" stroke="#16a34a" stroke-width="1.6"/>
+  <text x="184" y="132" font-family="Times New Roman, Tinos, serif" font-size="11" font-weight="bold" fill="#2563eb" text-anchor="end">${incAngle}°</text>
+  <text x="236" y="132" font-family="Times New Roman, Tinos, serif" font-size="11" font-weight="bold" fill="#16a34a" text-anchor="start">${incAngle}°</text>
 </svg>`;
   }
 
@@ -1325,7 +1491,7 @@ export function generateSvgForQuestion(
 </svg>`;
     }
 
-    // 5.2. QUANG HỌC - THẤU KÍNH (Phân biệt Hội tụ vs Phân kì)
+    // 5.2. QUANG HỌC - THẤU KÍNH (Tính chính xác d, f -> vị trí, chiều, độ lớn ảnh A'B')
     if (
       combined.includes('thấu kính') ||
       combined.includes('quang tâm') ||
@@ -1337,74 +1503,117 @@ export function generateSvgForQuestion(
       combined.includes('tia sáng')
     ) {
       const isDiverging = combined.includes('phân kì') || combined.includes('phân kỳ');
+      const fM = questionText.match(/(?:tiêu\s*cự|f)\s*[=:]\s*(\d+(?:[.,]\d+)?)\s*cm/i);
+      const dM = questionText.match(/(?:cách\s*thấu\s*kính|OA\s*=|\bd\s*=)\s*(\d+(?:[.,]\d+)?)\s*cm/i);
+      const fVal = fM ? Math.max(1, parseFloat(fM[1].replace(',', '.'))) : 12;
+      const dVal = dM ? Math.max(1, parseFloat(dM[1].replace(',', '.'))) : isDiverging ? 18 : 20;
+
+      const ox = 215;
+      const oy = 135;
+      const hObj = 42;
+      const rawDp = isDiverging ? -(dVal * fVal) / (dVal + fVal) : Math.abs(dVal - fVal) < 0.01 ? fVal * 4 : (dVal * fVal) / (dVal - fVal);
+      const maxDist = Math.max(dVal, fVal, Math.min(3 * fVal, Math.abs(rawDp)), 1);
+      const scale = 155 / maxDist;
+      const fPx = Math.max(36, Math.min(110, Math.round(fVal * scale)));
+      const dPx = Math.max(32, Math.min(165, Math.round(dVal * scale)));
+      const ax = ox - dPx;
+      const by = oy - hObj;
+
       if (isDiverging) {
-        return `<svg width="420" height="240" viewBox="0 0 420 240" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">
-  <style>
-    text { font-family: 'Times New Roman', 'Tinos', serif; font-size: 13px; fill: #1e293b; }
-    .axis { stroke: #1e293b; stroke-width: 1.8; }
-    .lens { stroke: #0284c7; stroke-width: 2.5; }
-    .ray { stroke: #dc2626; stroke-width: 1.8; fill: none; }
-    .ext { stroke: #dc2626; stroke-width: 1.4; stroke-dasharray: 4,3; fill: none; }
-  </style>
-  <line x1="30" y1="140" x2="390" y2="140" class="axis"/>
-  <text x="395" y="145" font-weight="bold">Δ</text>
-  <line x1="220" y1="35" x2="220" y2="215" class="lens"/>
-  <path d="M 215 35 L 220 45 L 225 35" fill="none" stroke="#0284c7" stroke-width="2"/>
-  <path d="M 215 215 L 220 205 L 225 215" fill="none" stroke="#0284c7" stroke-width="2"/>
-  <circle cx="220" cy="140" r="3" fill="#1e293b"/>
-  <text x="225" y="155" font-weight="bold">O</text>
-  <circle cx="150" cy="140" r="3" fill="#1e293b"/>
-  <text x="150" y="158" text-anchor="middle" font-weight="bold">F</text>
-  <circle cx="290" cy="140" r="3" fill="#1e293b"/>
-  <text x="290" y="158" text-anchor="middle" font-weight="bold">F'</text>
-  <line x1="100" y1="140" x2="100" y2="80" stroke="#1e293b" stroke-width="2.5"/>
-  <polygon points="96,84 100,75 104,84" fill="#1e293b"/>
-  <text x="90" y="145" font-weight="bold">A</text>
-  <text x="90" y="76" font-weight="bold">B</text>
-  <line x1="100" y1="80" x2="220" y2="80" class="ray"/>
-  <line x1="150" y1="140" x2="220" y2="80" class="ext"/>
-  <line x1="220" y1="80" x2="320" y2="37" class="ray"/>
-  <line x1="100" y1="80" x2="290" y2="175" class="ray"/>
-  <line x1="176" y1="140" x2="176" y2="118" stroke="#16a34a" stroke-width="2.2" stroke-dasharray="3,2"/>
-  <text x="172" y="155" font-weight="bold" fill="#16a34a">A'</text>
-  <text x="168" y="113" font-weight="bold" fill="#16a34a">B'</text>
+        const dpPx = Math.max(18, Math.round((dPx * fPx) / (dPx + fPx)));
+        const hImg = Math.max(12, Math.round((hObj * dpPx) / dPx));
+        const apx = ox - dpPx;
+        const bpy = oy - hImg;
+        return `<svg width="430" height="250" viewBox="0 0 430 250" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">
+  <defs>
+    <marker id="arr-dv" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 2 L 6 5 L 0 8 z" fill="#dc2626"/>
+    </marker>
+  </defs>
+  <line x1="25" y1="${oy}" x2="405" y2="${oy}" stroke="#1e293b" stroke-width="1.8"/>
+  <text x="410" y="${oy + 4}" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold">Δ</text>
+  <line x1="${ox}" y1="30" x2="${ox}" y2="230" stroke="#0284c7" stroke-width="2.5"/>
+  <path d="M ${ox - 5} 30 L ${ox} 40 L ${ox + 5} 30 M ${ox - 5} 230 L ${ox} 220 L ${ox + 5} 230" fill="none" stroke="#0284c7" stroke-width="2"/>
+  <circle cx="${ox}" cy="${oy}" r="3" fill="#1e293b"/><text x="${ox + 6}" y="${oy + 15}" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold">O</text>
+  <circle cx="${ox - fPx}" cy="${oy}" r="3" fill="#1e293b"/><text x="${ox - fPx}" y="${oy + 18}" font-family="Times New Roman, Tinos, serif" font-size="12" font-weight="bold" text-anchor="middle">F</text>
+  <circle cx="${ox + fPx}" cy="${oy}" r="3" fill="#1e293b"/><text x="${ox + fPx}" y="${oy + 18}" font-family="Times New Roman, Tinos, serif" font-size="12" font-weight="bold" text-anchor="middle">F'</text>
+  <line x1="${ax}" y1="${oy}" x2="${ax}" y2="${by}" stroke="#1e293b" stroke-width="2.5"/>
+  <polygon points="${ax - 4},${by + 5} ${ax},${by - 4} ${ax + 4},${by + 5}" fill="#1e293b"/>
+  <text x="${ax - 6}" y="${oy + 16}" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold" text-anchor="middle">A</text>
+  <text x="${ax - 6}" y="${by - 6}" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold" text-anchor="middle">B</text>
+  <line x1="${ax}" y1="${by}" x2="${ox}" y2="${by}" stroke="#dc2626" stroke-width="1.8" marker-mid="url(#arr-dv)"/>
+  <line x1="${ox - fPx}" y1="${oy}" x2="${ox}" y2="${by}" stroke="#dc2626" stroke-width="1.3" stroke-dasharray="4,3"/>
+  <line x1="${ox}" y1="${by}" x2="365" y2="${Math.round(by - ((365 - ox) * (oy - by)) / fPx)}" stroke="#dc2626" stroke-width="1.8" marker-mid="url(#arr-dv)"/>
+  <line x1="${ax}" y1="${by}" x2="${ox + 110}" y2="${Math.round(by + ((ox + 110 - ax) * (oy - by)) / dPx)}" stroke="#dc2626" stroke-width="1.8"/>
+  <line x1="${apx}" y1="${oy}" x2="${apx}" y2="${bpy}" stroke="#16a34a" stroke-width="2.3" stroke-dasharray="4,3"/>
+  <text x="${apx}" y="${oy + 16}" font-family="Times New Roman, Tinos, serif" font-size="12" font-weight="bold" fill="#16a34a" text-anchor="middle">A'</text>
+  <text x="${apx}" y="${bpy - 6}" font-family="Times New Roman, Tinos, serif" font-size="12" font-weight="bold" fill="#16a34a" text-anchor="middle">B'</text>
 </svg>`;
       }
 
-      return `<svg width="420" height="240" viewBox="0 0 420 240" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">
+      // Thấu kính hội tụ
+      const isVirtual = dVal < fVal;
+      if (isVirtual) {
+        const dpPx = Math.min(155, Math.max(dPx + 35, Math.round((dPx * fPx) / Math.max(10, fPx - dPx))));
+        const apx = ox - dpPx;
+        const hImg = Math.min(95, Math.round((hObj * dpPx) / dPx));
+        const bpy = oy - hImg;
+        return `<svg width="430" height="250" viewBox="0 0 430 250" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">
+  <defs>
+    <marker id="arr-cv-v" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 2 L 6 5 L 0 8 z" fill="#dc2626"/>
+    </marker>
+  </defs>
+  <line x1="25" y1="${oy + 20}" x2="405" y2="${oy + 20}" stroke="#1e293b" stroke-width="1.8"/>
+  <text x="410" y="${oy + 24}" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold">Δ</text>
+  <line x1="${ox}" y1="30" x2="${ox}" y2="230" stroke="#0284c7" stroke-width="2.5"/>
+  <path d="M ${ox - 5} 38 L ${ox} 28 L ${ox + 5} 38 M ${ox - 5} 222 L ${ox} 232 L ${ox + 5} 222" fill="none" stroke="#0284c7" stroke-width="2"/>
+  <circle cx="${ox}" cy="${oy + 20}" r="3" fill="#1e293b"/><text x="${ox + 6}" y="${oy + 35}" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold">O</text>
+  <circle cx="${ox - fPx}" cy="${oy + 20}" r="3" fill="#1e293b"/><text x="${ox - fPx}" y="${oy + 38}" font-family="Times New Roman, Tinos, serif" font-size="12" font-weight="bold" text-anchor="middle">F</text>
+  <circle cx="${ox + fPx}" cy="${oy + 20}" r="3" fill="#1e293b"/><text x="${ox + fPx}" y="${oy + 38}" font-family="Times New Roman, Tinos, serif" font-size="12" font-weight="bold" text-anchor="middle">F'</text>
+  <line x1="${ax}" y1="${oy + 20}" x2="${ax}" y2="${by + 20}" stroke="#1e293b" stroke-width="2.4"/>
+  <text x="${ax}" y="${oy + 36}" font-family="Times New Roman, Tinos, serif" font-size="12" font-weight="bold" text-anchor="middle">A</text>
+  <text x="${ax}" y="${by + 12}" font-family="Times New Roman, Tinos, serif" font-size="12" font-weight="bold" text-anchor="middle">B</text>
+  <line x1="${ax}" y1="${by + 20}" x2="${ox}" y2="${by + 20}" stroke="#dc2626" stroke-width="1.8" marker-mid="url(#arr-cv-v)"/>
+  <line x1="${ox}" y1="${by + 20}" x2="${ox + fPx}" y2="${oy + 20}" stroke="#dc2626" stroke-width="1.8" marker-end="url(#arr-cv-v)"/>
+  <line x1="${ax}" y1="${by + 20}" x2="${ox + 70}" y2="${Math.round(by + 20 + ((ox + 70 - ax) * (oy - by)) / dPx)}" stroke="#dc2626" stroke-width="1.8"/>
+  <line x1="${ox}" y1="${by + 20}" x2="${apx}" y2="${bpy + 20}" stroke="#dc2626" stroke-width="1.3" stroke-dasharray="4,3"/>
+  <line x1="${ax}" y1="${by + 20}" x2="${apx}" y2="${bpy + 20}" stroke="#dc2626" stroke-width="1.3" stroke-dasharray="4,3"/>
+  <line x1="${apx}" y1="${oy + 20}" x2="${apx}" y2="${bpy + 20}" stroke="#16a34a" stroke-width="2.4" stroke-dasharray="4,3"/>
+  <text x="${apx - 6}" y="${oy + 36}" font-family="Times New Roman, Tinos, serif" font-size="12" font-weight="bold" fill="#16a34a" text-anchor="middle">A'</text>
+  <text x="${apx - 6}" y="${bpy + 12}" font-family="Times New Roman, Tinos, serif" font-size="12" font-weight="bold" fill="#16a34a" text-anchor="middle">B'</text>
+</svg>`;
+      }
+
+      const dpPx = Math.max(40, Math.min(165, Math.round((dPx * fPx) / Math.max(8, dPx - fPx))));
+      const apx = ox + dpPx;
+      const hImg = Math.max(20, Math.min(90, Math.round((hObj * dpPx) / dPx)));
+      const bpy = oy + hImg;
+      return `<svg width="430" height="250" viewBox="0 0 430 250" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">
   <defs>
     <marker id="arrow-ray" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 2 L 6 5 L 0 8 z" fill="#dc2626"/>
     </marker>
   </defs>
-  <style>
-    text { font-family: 'Times New Roman', 'Tinos', serif; font-size: 13px; fill: #1e293b; }
-    .axis { stroke: #1e293b; stroke-width: 1.8; }
-    .lens { stroke: #0284c7; stroke-width: 2.5; }
-    .ray { stroke: #dc2626; stroke-width: 1.8; fill: none; }
-  </style>
-  <line x1="30" y1="120" x2="390" y2="120" class="axis"/>
-  <text x="395" y="125" font-weight="bold">Δ</text>
-  <line x1="210" y1="30" x2="210" y2="210" class="lens"/>
-  <path d="M 205 38 L 210 28 L 215 38" fill="none" stroke="#0284c7" stroke-width="2"/>
-  <path d="M 205 202 L 210 212 L 215 202" fill="none" stroke="#0284c7" stroke-width="2"/>
-  <text x="215" y="135" font-weight="bold">O</text>
-  <circle cx="210" cy="120" r="3" fill="#1e293b"/>
-  <circle cx="150" cy="120" r="3" fill="#1e293b"/>
-  <text x="150" y="138" text-anchor="middle" font-weight="bold">F</text>
-  <circle cx="270" cy="120" r="3" fill="#1e293b"/>
-  <text x="270" y="138" text-anchor="middle" font-weight="bold">F'</text>
-  <line x1="90" y1="120" x2="90" y2="80" stroke="#1e293b" stroke-width="2.5"/>
-  <polygon points="86,83 90,75 94,83" fill="#1e293b"/>
-  <text x="80" y="125" font-weight="bold">A</text>
-  <text x="80" y="76" font-weight="bold">B</text>
-  <line x1="90" y1="80" x2="210" y2="80" class="ray" marker-mid="url(#arrow-ray)"/>
-  <line x1="210" y1="80" x2="330" y2="160" class="ray"/>
-  <line x1="90" y1="80" x2="330" y2="160" class="ray"/>
-  <line x1="330" y1="120" x2="330" y2="160" stroke="#16a34a" stroke-width="2.5"/>
-  <polygon points="326,155 330,165 334,155" fill="#16a34a"/>
-  <text x="335" y="125" font-weight="bold" fill="#16a34a">A'</text>
-  <text x="335" y="170" font-weight="bold" fill="#16a34a">B'</text>
+  <line x1="25" y1="${oy}" x2="405" y2="${oy}" stroke="#1e293b" stroke-width="1.8"/>
+  <text x="410" y="${oy + 4}" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold">Δ</text>
+  <line x1="${ox}" y1="25" x2="${ox}" y2="230" stroke="#0284c7" stroke-width="2.5"/>
+  <path d="M ${ox - 5} 33 L ${ox} 23 L ${ox + 5} 33 M ${ox - 5} 222 L ${ox} 232 L ${ox + 5} 222" fill="none" stroke="#0284c7" stroke-width="2"/>
+  <text x="${ox + 6}" y="${oy + 15}" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold">O</text>
+  <circle cx="${ox}" cy="${oy}" r="3" fill="#1e293b"/>
+  <circle cx="${ox - fPx}" cy="${oy}" r="3" fill="#1e293b"/><text x="${ox - fPx}" y="${oy + 18}" font-family="Times New Roman, Tinos, serif" font-size="12" font-weight="bold" text-anchor="middle">F</text>
+  <circle cx="${ox + fPx}" cy="${oy}" r="3" fill="#1e293b"/><text x="${ox + fPx}" y="${oy + 18}" font-family="Times New Roman, Tinos, serif" font-size="12" font-weight="bold" text-anchor="middle">F'</text>
+  <line x1="${ax}" y1="${oy}" x2="${ax}" y2="${by}" stroke="#1e293b" stroke-width="2.5"/>
+  <polygon points="${ax - 4},${by + 5} ${ax},${by - 4} ${ax + 4},${by + 5}" fill="#1e293b"/>
+  <text x="${ax - 6}" y="${oy + 16}" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold" text-anchor="middle">A</text>
+  <text x="${ax - 6}" y="${by - 6}" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold" text-anchor="middle">B</text>
+  <line x1="${ax}" y1="${by}" x2="${ox}" y2="${by}" stroke="#dc2626" stroke-width="1.8" marker-mid="url(#arrow-ray)"/>
+  <line x1="${ox}" y1="${by}" x2="${apx}" y2="${bpy}" stroke="#dc2626" stroke-width="1.8" marker-mid="url(#arrow-ray)"/>
+  <line x1="${ax}" y1="${by}" x2="${apx}" y2="${bpy}" stroke="#dc2626" stroke-width="1.8"/>
+  <line x1="${apx}" y1="${oy}" x2="${apx}" y2="${bpy}" stroke="#16a34a" stroke-width="2.5"/>
+  <polygon points="${apx - 4},${bpy - 5} ${apx},${bpy + 4} ${apx + 4},${bpy - 5}" fill="#16a34a"/>
+  <text x="${apx + 6}" y="${oy - 5}" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold" fill="#16a34a">A'</text>
+  <text x="${apx + 6}" y="${bpy + 8}" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold" fill="#16a34a">B'</text>
 </svg>`;
     }
 
@@ -1437,7 +1646,20 @@ export function generateSvgForQuestion(
         }
       }
 
-      // Nếu không viết dạng cặp ngoặc (t; s) mà viết theo chặng lời văn ("2 giờ đầu đi được 30 km, dừng lại nghỉ 1 giờ, rồi đi tiếp 20 km trong 1 giờ")
+      // Thử đọc dạng cặp t = ... s = ... hoặc dạng bảng giá trị t | s trong văn bản
+      if (pts.length === 0 && !isVelocity) {
+        const pairRegex = /t\s*[=:]\s*(\d+(?:[.,]\d+)?)\s*(?:giờ|h|phút|min|giây|s)?[^0-9]{1,20}?s\s*[=:]\s*(\d+(?:[.,]\d+)?)/gi;
+        let pm: RegExpExecArray | null;
+        while ((pm = pairRegex.exec(questionText)) !== null) {
+          const xv = parseFloat(pm[1].replace(',', '.'));
+          const yv = parseFloat(pm[2].replace(',', '.'));
+          if (!isNaN(xv) && !isNaN(yv) && xv >= 0 && yv >= 0 && !(xv === 0 && yv === 0)) {
+            pts.push({ label: '', x: xv, y: yv });
+          }
+        }
+      }
+
+      // Nếu không viết dạng cặp ngoặc (t; s) mà viết theo chặng lời văn ("2 giờ đầu đi được 30 km, dừng lại nghỉ 1 giờ, rồi đi tiếp 20 km trong 1 giờ" hoặc kèm vận tốc)
       if (pts.length === 0 && !isVelocity) {
         const clauses = questionText
           .split(/(?:[,;.]|\bsau đó\b|\brồi\b|\btiếp theo\b|\btiếp tục đi\b|\btiếp tục\b)/i)
@@ -1447,11 +1669,18 @@ export function generateSvgForQuestion(
         let curS = 0;
         for (const cl of clauses) {
           const tMatch = cl.match(/(\d+(?:[.,]\d+)?)\s*(?:giờ|h|phút|min|giây|s)(?=$|[\s,.;:!?()\-])/i);
+          const vMatch = cl.match(/(\d+(?:[.,]\d+)?)\s*(?:km\/h|m\/s|m\/phút)/i);
           const sMatch = cl.match(/(\d+(?:[.,]\d+)?)\s*(?:km|m)(?=$|[\s,.;:!?()\-])/i);
           const isRest = /(?:nghỉ|dừng|đứng\s*yên)/i.test(cl);
-          if (tMatch && (sMatch || isRest)) {
+          if (tMatch && (sMatch || vMatch || isRest)) {
             const dt = parseFloat(tMatch[1].replace(',', '.'));
-            const ds = isRest ? 0 : sMatch ? parseFloat(sMatch[1].replace(',', '.')) : 0;
+            const ds = isRest
+              ? 0
+              : sMatch
+              ? parseFloat(sMatch[1].replace(',', '.'))
+              : vMatch
+              ? parseFloat(vMatch[1].replace(',', '.')) * dt
+              : 0;
             if (!isNaN(dt) && dt > 0) {
               curT = Number((curT + dt).toFixed(2));
               curS = Number((curS + ds).toFixed(2));
@@ -1531,45 +1760,49 @@ export function generateSvgForQuestion(
   // 6. MÔN TOÁN HỌC (HÌNH HỌC, ĐỒ THỊ, BẢNG BIẾN THIÊN) - PHÂN TÍCH ĐÚNG TÊN ĐỈNH & DỮ KIỆN
   // ==========================================
 
-  // 6.1. BẢNG BIẾN THIÊN (Toán 12)
+  // 6.1. BẢNG BIẾN THIÊN (Chỉ vẽ khi trích xuất được nghiệm thực tế; không ép mẫu -1 và 2 sai dữ kiện đề!)
   if (
     combined.includes('bảng biến thiên') ||
     combined.includes('bảng xét dấu') ||
     combined.includes('chiều biến thiên')
   ) {
+    const critMatches = Array.from(
+      questionText.matchAll(/\bx\s*=\s*(-?\d+(?:[.,]\d+)?)\b/gi)
+    ).map((m) => parseFloat(m[1].replace(',', '.')));
+    const uniqueRoots = Array.from(new Set(critMatches)).sort((a, b) => a - b);
+    if (uniqueRoots.length !== 2) {
+      return '';
+    }
+    const [r1, r2] = uniqueRoots;
     return `<svg width="430" height="230" viewBox="0 0 430 230" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">
   <defs>
     <marker id="arr-bbt" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1 L 8 5 L 0 9 z" fill="#2563eb"/>
     </marker>
   </defs>
-  <style>
-    text { font-family: 'Times New Roman', 'Tinos', serif; fill: #0f172a; }
-    .border-bbt { stroke: #334155; stroke-width: 1.5; fill: none; }
-  </style>
-  <rect x="25" y="20" width="380" height="185" rx="4" class="border-bbt" fill="#ffffff"/>
-  <line x1="25" y1="65" x2="405" y2="65" class="border-bbt"/>
-  <line x1="25" y1="110" x2="405" y2="110" class="border-bbt"/>
-  <line x1="85" y1="20" x2="85" y2="205" class="border-bbt"/>
-  <text x="55" y="48" font-size="16" font-style="italic" font-weight="bold" text-anchor="middle">x</text>
-  <text x="55" y="93" font-size="16" font-style="italic" font-weight="bold" text-anchor="middle">y'</text>
-  <text x="55" y="162" font-size="16" font-style="italic" font-weight="bold" text-anchor="middle">y</text>
-  <text x="110" y="48" font-size="14" text-anchor="middle">-∞</text>
-  <text x="190" y="48" font-size="14" font-weight="bold" text-anchor="middle">-1</text>
-  <text x="290" y="48" font-size="14" font-weight="bold" text-anchor="middle">2</text>
-  <text x="375" y="48" font-size="14" text-anchor="middle">+∞</text>
-  <text x="145" y="93" font-size="16" font-weight="bold" text-anchor="middle" fill="#16a34a">+</text>
-  <text x="190" y="93" font-size="14" text-anchor="middle">0</text>
-  <text x="240" y="93" font-size="16" font-weight="bold" text-anchor="middle" fill="#dc2626">-</text>
-  <text x="290" y="93" font-size="14" text-anchor="middle">0</text>
-  <text x="335" y="93" font-size="16" font-weight="bold" text-anchor="middle" fill="#16a34a">+</text>
-  <text x="105" y="190" font-size="13" text-anchor="middle">-∞</text>
+  <rect x="25" y="20" width="380" height="185" rx="4" stroke="#334155" stroke-width="1.5" fill="#ffffff"/>
+  <line x1="25" y1="65" x2="405" y2="65" stroke="#334155" stroke-width="1.5"/>
+  <line x1="25" y1="110" x2="405" y2="110" stroke="#334155" stroke-width="1.5"/>
+  <line x1="85" y1="20" x2="85" y2="205" stroke="#334155" stroke-width="1.5"/>
+  <text x="55" y="48" font-family="Times New Roman, Tinos, serif" font-size="16" font-style="italic" font-weight="bold" text-anchor="middle" fill="#0f172a">x</text>
+  <text x="55" y="93" font-family="Times New Roman, Tinos, serif" font-size="16" font-style="italic" font-weight="bold" text-anchor="middle" fill="#0f172a">y'</text>
+  <text x="55" y="162" font-family="Times New Roman, Tinos, serif" font-size="16" font-style="italic" font-weight="bold" text-anchor="middle" fill="#0f172a">y</text>
+  <text x="110" y="48" font-family="Times New Roman, Tinos, serif" font-size="14" text-anchor="middle" fill="#0f172a">-∞</text>
+  <text x="190" y="48" font-family="Times New Roman, Tinos, serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#0f172a">${r1}</text>
+  <text x="290" y="48" font-family="Times New Roman, Tinos, serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#0f172a">${r2}</text>
+  <text x="375" y="48" font-family="Times New Roman, Tinos, serif" font-size="14" text-anchor="middle" fill="#0f172a">+∞</text>
+  <text x="145" y="93" font-family="Times New Roman, Tinos, serif" font-size="16" font-weight="bold" text-anchor="middle" fill="#16a34a">+</text>
+  <text x="190" y="93" font-family="Times New Roman, Tinos, serif" font-size="14" text-anchor="middle" fill="#0f172a">0</text>
+  <text x="240" y="93" font-family="Times New Roman, Tinos, serif" font-size="16" font-weight="bold" text-anchor="middle" fill="#dc2626">-</text>
+  <text x="290" y="93" font-family="Times New Roman, Tinos, serif" font-size="14" text-anchor="middle" fill="#0f172a">0</text>
+  <text x="335" y="93" font-family="Times New Roman, Tinos, serif" font-size="16" font-weight="bold" text-anchor="middle" fill="#16a34a">+</text>
+  <text x="105" y="190" font-family="Times New Roman, Tinos, serif" font-size="13" text-anchor="middle" fill="#0f172a">-∞</text>
   <line x1="115" y1="180" x2="180" y2="135" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-bbt)"/>
-  <text x="190" y="130" font-size="14" font-weight="bold" text-anchor="middle" fill="#2563eb">3</text>
+  <text x="190" y="130" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold" text-anchor="middle" fill="#2563eb">y(${r1})</text>
   <line x1="200" y1="135" x2="280" y2="180" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-bbt)"/>
-  <text x="290" y="195" font-size="14" font-weight="bold" text-anchor="middle" fill="#dc2626">-1</text>
+  <text x="290" y="195" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold" text-anchor="middle" fill="#dc2626">y(${r2})</text>
   <line x1="300" y1="180" x2="365" y2="135" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-bbt)"/>
-  <text x="380" y="130" font-size="13" text-anchor="middle">+∞</text>
+  <text x="380" y="130" font-family="Times New Roman, Tinos, serif" font-size="13" text-anchor="middle" fill="#0f172a">+∞</text>
 </svg>`;
   }
 
@@ -1632,19 +1865,18 @@ export function generateSvgForQuestion(
 </svg>`;
   }
 
-  // 6.3. HÌNH HỌC PHẲNG: Trích xuất đúng tên đỉnh tam giác / đường tròn từ câu hỏi
+  // 6.3. HÌNH HỌC PHẲNG: Trích xuất đúng tên tâm đường tròn, bán kính & đỉnh tam giác vuông/thường
   if (combined.includes('đường tròn') || combined.includes('hình tròn')) {
-    const centerMatch = questionText.match(/(?:tâm|\()\s*([A-Z])\s*\)?/);
-    const centerName = centerMatch ? centerMatch[1] : 'O';
+    const centerMatch = questionText.match(/tâm\s+([A-Z])\b|\(\s*([A-Z])\s*[;,]\s*[Rr0-9]/i);
+    const centerName = (centerMatch?.[1] || centerMatch?.[2] || 'O').toUpperCase();
+    const rMatch = questionText.match(/(?:bán\s*kính|R\s*=)\s*(\d+(?:[.,]\d+)?\s*(?:cm|dm|m)?)/i);
+    const rLabel = rMatch ? `R = ${rMatch[1].trim()}` : 'R';
     return `<svg width="360" height="240" viewBox="0 0 360 240" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">
-  <style>
-    text { font-family: 'Times New Roman', 'Tinos', serif; font-size: 14px; font-weight: bold; fill: #0f172a; }
-  </style>
   <circle cx="180" cy="120" r="80" fill="#f8fafc" stroke="#0f172a" stroke-width="2"/>
   <circle cx="180" cy="120" r="3" fill="#dc2626"/>
   <line x1="180" y1="120" x2="260" y2="120" stroke="#2563eb" stroke-width="1.8"/>
-  <text x="172" y="114" fill="#dc2626">${centerName}</text>
-  <text x="220" y="112" fill="#2563eb">R</text>
+  <text x="172" y="114" font-family="Times New Roman, Tinos, serif" font-size="14" font-weight="bold" fill="#dc2626">${centerName}</text>
+  <text x="220" y="112" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold" text-anchor="middle" fill="#2563eb">${rLabel}</text>
 </svg>`;
   }
 
@@ -1658,33 +1890,71 @@ export function generateSvgForQuestion(
     const v = triNameMatch ? triNameMatch[1].toUpperCase() : 'ABC';
     const altMatch = questionText.match(/đường\s*cao\s*([A-Z])([A-Z])\b/i);
     const foot = altMatch ? altMatch[2].toUpperCase() : 'H';
+    const rightAtMatch = questionText.match(/vuông\s*(?:cân\s*)?tại\s*([A-Z])\b/i);
+    if (rightAtMatch) {
+      const rVtx = rightAtMatch[1].toUpperCase();
+      const others = v.split('').filter((ch) => ch !== rVtx);
+      const topV = others[0] || v[1] || 'B';
+      const rightV = others[1] || v[2] || 'C';
+      return `<svg width="400" height="240" viewBox="0 0 400 240" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">
+  <polygon points="100,45 100,195 310,195" stroke="#0f172a" stroke-width="2" fill="#f8fafc"/>
+  <polyline points="100,181 114,181 114,195" stroke="#dc2626" stroke-width="1.6" fill="none"/>
+  <text x="86" y="198" font-family="Times New Roman, Tinos, serif" font-size="14" font-weight="bold" fill="#0f172a">${rVtx}</text>
+  <text x="96" y="37" font-family="Times New Roman, Tinos, serif" font-size="14" font-weight="bold" fill="#0f172a">${topV}</text>
+  <text x="318" y="200" font-family="Times New Roman, Tinos, serif" font-size="14" font-weight="bold" fill="#0f172a">${rightV}</text>
+</svg>`;
+    }
     return `<svg width="400" height="240" viewBox="0 0 400 240" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">
-  <style>
-    text { font-family: 'Times New Roman', 'Tinos', serif; font-size: 14px; font-weight: bold; fill: #0f172a; }
-    .side { stroke: #0f172a; stroke-width: 2; fill: none; }
-    .height { stroke: #dc2626; stroke-width: 1.8; stroke-dasharray: 4,3; fill: none; }
-  </style>
-  <polygon points="180,40 60,200 340,200" class="side" fill="#f8fafc"/>
-  <line x1="180" y1="40" x2="180" y2="200" class="height"/>
+  <polygon points="180,40 60,200 340,200" stroke="#0f172a" stroke-width="2" fill="#f8fafc"/>
+  <line x1="180" y1="40" x2="180" y2="200" stroke="#dc2626" stroke-width="1.8" stroke-dasharray="4,3"/>
   <polyline points="180,188 192,188 192,200" stroke="#dc2626" stroke-width="1.5" fill="none"/>
-  <text x="180" y="30" text-anchor="middle">${v[0]}</text>
-  <text x="45" y="210">${v[1]}</text>
-  <text x="345" y="210">${v[2]}</text>
-  <text x="180" y="220" text-anchor="middle" fill="#dc2626">${foot}</text>
+  <text x="180" y="30" text-anchor="middle" font-family="Times New Roman, Tinos, serif" font-size="14" font-weight="bold" fill="#0f172a">${v[0]}</text>
+  <text x="45" y="210" font-family="Times New Roman, Tinos, serif" font-size="14" font-weight="bold" fill="#0f172a">${v[1]}</text>
+  <text x="345" y="210" font-family="Times New Roman, Tinos, serif" font-size="14" font-weight="bold" fill="#0f172a">${v[2]}</text>
+  <text x="180" y="220" text-anchor="middle" font-family="Times New Roman, Tinos, serif" font-size="14" font-weight="bold" fill="#dc2626">${foot}</text>
 </svg>`;
   }
 
-  // 6.4. ĐỒ THỊ TOÁN HỌC OXY (Chỉ vẽ nếu thực sự có tọa độ cụ thể trong câu hỏi!)
+  // 6.4. ĐỒ THỊ TOÁN HỌC OXY (Vẽ đúng các điểm tọa độ trích từ đề bài, hỗ trợ nhiều điểm)
   if (combined.includes('đồ thị') || combined.includes('oxy') || combined.includes('tọa độ') || combined.includes('toạ độ')) {
-    const ptMatches = Array.from(questionText.matchAll(/([A-Z])?\s*\(\s*(-?\d+(?:[.,]\d+)?)\s*[;,]\s*(-?\d+(?:[.,]\d+)?)\s*\)/g));
+    const ptMatches = Array.from(questionText.matchAll(/([A-Z])?\s*\(\s*(-?\d+(?:[.,]\d+)?)\s*[;,]\s*(-?\d+(?:[.,]\d+)?)\s*\)/g))
+      .map((m) => ({
+        name: m[1] || '',
+        x: parseFloat(m[2].replace(',', '.')),
+        y: parseFloat(m[3].replace(',', '.')),
+      }))
+      .filter((p) => !isNaN(p.x) && !isNaN(p.y))
+      .slice(0, 4);
     if (ptMatches.length === 0) return '';
-    const px = parseFloat(ptMatches[0][2].replace(',', '.'));
-    const py = parseFloat(ptMatches[0][3].replace(',', '.'));
-    const pName = ptMatches[0][1] || 'A';
-    const ox = 70;
-    const oy = 190;
-    const gx = Math.min(340, Math.max(120, Math.round(ox + Math.abs(px || 2) * 55)));
-    const gy = Math.max(45, Math.min(165, Math.round(oy - Math.abs(py || 4) * 28)));
+    const hasNeg = ptMatches.some((p) => p.x < 0 || p.y < 0);
+    const ox = hasNeg ? 210 : 75;
+    const oy = hasNeg ? 130 : 195;
+    const maxAbsX = Math.max(1, ...ptMatches.map((p) => Math.abs(p.x)));
+    const maxAbsY = Math.max(1, ...ptMatches.map((p) => Math.abs(p.y)));
+    const scaleX = (hasNeg ? 140 : 270) / maxAbsX;
+    const scaleY = (hasNeg ? 90 : 145) / maxAbsY;
+    const mapped = ptMatches
+      .map((p) => ({
+        ...p,
+        gx: Math.round(ox + p.x * scaleX),
+        gy: Math.round(oy - p.y * scaleY),
+      }))
+      .sort((a, b) => a.gx - b.gx);
+    const linePath = mapped.length >= 2
+      ? `<polyline points="${mapped.map((p) => `${p.gx},${p.gy}`).join(' ')}" stroke="#2563eb" stroke-width="2.4" fill="none"/>`
+      : `<line x1="${ox}" y1="${oy}" x2="${mapped[0].gx}" y2="${mapped[0].gy}" stroke="#2563eb" stroke-width="2.4"/>`;
+    const pointsSvg = mapped
+      .map((p, idx) => {
+        const lbl = p.name ? `${p.name}(${p.x}; ${p.y})` : `(${p.x}; ${p.y})`;
+        return `
+  <line x1="${p.gx}" y1="${oy}" x2="${p.gx}" y2="${p.gy}" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="4,4"/>
+  <line x1="${ox}" y1="${p.gy}" x2="${p.gx}" y2="${p.gy}" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="4,4"/>
+  <text x="${p.gx}" y="${oy + 15}" text-anchor="middle" font-family="Times New Roman, Tinos, serif" font-size="12" font-weight="bold" fill="#1e293b">${p.x}</text>
+  <text x="${ox - 8}" y="${p.gy + 4}" text-anchor="end" font-family="Times New Roman, Tinos, serif" font-size="12" font-weight="bold" fill="#1e293b">${p.y}</text>
+  <circle cx="${p.gx}" cy="${p.gy}" r="4.5" fill="#dc2626" stroke="#ffffff" stroke-width="1.5"/>
+  <text x="${p.gx}" y="${p.gy - 10 + (idx % 2 === 1 ? -4 : 0)}" text-anchor="middle" font-family="Times New Roman, Tinos, serif" font-size="12" font-weight="bold" fill="#1e293b">${lbl}</text>`;
+      })
+      .join('');
 
     return `<svg width="420" height="250" viewBox="0 0 420 250" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">
   <defs>
@@ -1692,25 +1962,13 @@ export function generateSvgForQuestion(
       <path d="M 0 1 L 8 5 L 0 9 z" fill="#1e293b"/>
     </marker>
   </defs>
-  <style>
-    text { font-family: 'Times New Roman', 'Tinos', serif; font-size: 13px; fill: #1e293b; }
-    .axis { stroke: #1e293b; stroke-width: 1.8; fill: none; }
-    .grid { stroke: #94a3b8; stroke-width: 1.2; stroke-dasharray: 4,4; }
-    .curve { stroke: #2563eb; stroke-width: 2.5; fill: none; stroke-linecap: round; }
-    .point { fill: #dc2626; stroke: #ffffff; stroke-width: 1.5; }
-  </style>
-  <line x1="${gx}" y1="${oy}" x2="${gx}" y2="${gy}" class="grid"/>
-  <line x1="${ox}" y1="${gy}" x2="${gx}" y2="${gy}" class="grid"/>
-  <line x1="45" y1="${oy}" x2="380" y2="${oy}" class="axis" marker-end="url(#arrow2)"/>
-  <text x="385" y="${oy + 4}" font-weight="bold">x</text>
-  <line x1="${ox}" y1="215" x2="${ox}" y2="25" class="axis" marker-end="url(#arrow2)"/>
-  <text x="55" y="22" font-weight="bold">y</text>
-  <text x="56" y="${oy + 15}" font-weight="bold">O</text>
-  <text x="${gx}" y="${oy + 16}" text-anchor="middle" font-weight="bold">${px}</text>
-  <text x="60" y="${gy + 4}" text-anchor="end" font-weight="bold">${py}</text>
-  <line x1="${ox}" y1="${oy}" x2="${Math.min(370, gx + 40)}" y2="${Math.max(30, gy - 25)}" class="curve"/>
-  <circle cx="${gx}" cy="${gy}" r="4.5" class="point"/>
-  <text x="${gx}" y="${gy - 12}" text-anchor="middle" font-weight="bold">${pName}(${px}, ${py})</text>
+  <line x1="35" y1="${oy}" x2="385" y2="${oy}" stroke="#1e293b" stroke-width="1.8" marker-end="url(#arrow2)"/>
+  <text x="392" y="${oy + 4}" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold" fill="#1e293b">x</text>
+  <line x1="${ox}" y1="225" x2="${ox}" y2="20" stroke="#1e293b" stroke-width="1.8" marker-end="url(#arrow2)"/>
+  <text x="${ox - 12}" y="22" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold" fill="#1e293b">y</text>
+  <text x="${ox - 12}" y="${oy + 15}" font-family="Times New Roman, Tinos, serif" font-size="13" font-weight="bold" fill="#1e293b">O</text>
+  ${linePath}
+  ${pointsSvg}
 </svg>`;
   }
 

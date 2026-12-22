@@ -146,6 +146,36 @@ export function needsDiagramRepair(
     !/\bt\s*=\s*2\b/.test(questionText);
   if (hasDummyA24) return true;
 
+  // Phát hiện SVG chứa HTML entities lỗi XML hoặc mẫu mặc định sai dữ kiện câu hỏi
+  if (/&(?:deg|nbsp|times|alpha|beta|gamma|Delta|Omega|amp;deg);/i.test(svg)) {
+    return true;
+  }
+
+  // Phát hiện Bảng biến thiên dùng mẫu mặc định [-1, 2, 3, -1] khi đề bài không có -1 và 2
+  const hasDummyBbt =
+    textLabels.includes('-∞') &&
+    textLabels.includes('-1') &&
+    textLabels.includes('2') &&
+    textLabels.includes('3') &&
+    !qLower.includes('-1');
+  if (hasDummyBbt) return true;
+
+  // Phát hiện Hóa học hiển thị nhầm nguyên tố Carbon (C) khi câu hỏi hỏi nguyên tố khác
+  if (
+    /CARBON\s*\(C/i.test(svg) &&
+    /(?:magnesium|magie|oxygen|oxi|sodium|natri|calcium|canxi|nitrogen|nitơ|chlorine|clo|hydrogen|hiđro|nhôm|aluminium|aluminum|lưu huỳnh|sulfur|kali|potassium|neon|argon|helium|heli|\bZ\s*=\s*(?:1[0-9]|20|[1-5]|[7-9])\b)/i.test(
+      qLower
+    )
+  ) {
+    return true;
+  }
+
+  // Phát hiện Gương phẳng chưa hiển thị số đo góc thực tế khi câu hỏi cho góc cụ thể
+  if (svg.includes('GƯƠNG PHẲNG') && /\b\d{1,2}\s*(?:°|độ)/i.test(qLower)) {
+    const joinedLabels = textLabels.join(' ');
+    if (!/\d{1,2}\s*°/.test(joinedLabels)) return true;
+  }
+
   return false;
 }
 
@@ -314,13 +344,16 @@ QUY TẮC BẮT BUỘC (TUYỆT ĐỐI TUÂN THỦ):
 1. Nếu câu hỏi/đáp án là hình vẽ hình học (tam giác, hình tròn, hình chóp, lăng trụ), đồ thị tọa độ Oxy / s-t / v-t, bảng biến thiên, sơ đồ mạch điện, quang học (thấu kính, gương), biểu diễn lực, mô hình nguyên tử Bohr / ô nguyên tố, biểu đồ cột/tròn, bản vẽ kĩ thuật hình chiếu:
    - BẮT BUỘC chọn mode: "svg" (TUYỆT ĐỐI KHÔNG chọn web_image hay ai_image cho đồ thị, hình học, mạch điện).
    - Xuất mã SVG hoàn chỉnh (<svg width="440" height="270" viewBox="0 0 440 270" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">...</svg>).
-   - BẮT BUỘC CÓ ĐẦY ĐỦ DỮ LIỆU CHỮ & SỐ BẰNG THẺ <text>:
-     + Đồ thị s-t / v-t / Oxy: PHẢI vẽ đủ mũi tên trục tọa độ, tên trục kèm đơn vị (vd: "t (h)", "s (km)"), gốc "O" hoặc "0", các vạch chia và GIÁ TRỊ SỐ cụ thể trên cả trục hoành và trục tung (vd: 0, 1, 2, 3, 4 và 0, 10, 20, 30, 40, 50), đường gióng nét đứt vuông góc tới trục, chấm tròn tại các điểm mốc! TUYỆT ĐỐI KHÔNG vẽ trục và đường gấp khúc trơ trọi không có số liệu!
-     + Hình học / Vật lí / Hóa học: TẤT CẢ tên đỉnh (A, B, C, M, N, P, S...), số đo góc/cạnh, kí hiệu điện trở/ampe kế/vôn kế/bóng đèn, hạt proton/electron PHẢI ĐÚNG 100% VỚI CÂU HỎI.
+   - QUY TẮC XML CHUẨN ĐỂ XUẤT WORD KHÔNG BAO GIỜ MẤT HÌNH:
+     + KHÔNG dùng thực thể HTML (&deg;, &times;, &nbsp;, &alpha;, &Delta;...); hãy viết trực tiếp kí tự Unicode (° × − ± ≤ ≥ Δ Ω → ₂ ²).
+     + Viết thuộc tính trực tiếp font-family="Times New Roman, serif" (KHÔNG lồng nháy đơn bên trong nháy kép).
+   - BẮT BUỘC CÓ ĐẦY ĐỦ DỮ LIỆU CHỮ & SỐ BẰNG THẺ <text> KHỚP 100% ĐỀ BÀI:
+     + Đồ thị s-t / v-t / Oxy: PHẢI vẽ đủ mũi tên trục tọa độ, tên trục kèm đơn vị (vd: "t (h)", "s (km)"), gốc "O" hoặc "0", các vạch chia và GIÁ TRỊ SỐ cụ thể khớp đề bài, đường gióng nét đứt vuông góc tới trục, chấm tròn tại các điểm mốc! TUYỆT ĐỐI KHÔNG vẽ trục và đường gấp khúc trơ trọi không có số liệu!
+     + Hình học / Quang học / Điện học / Lực / Hóa học: TẤT CẢ tên đỉnh (A, B, C, M, N, P, S...), số đo góc (°), tiêu cự f & vị trí ảnh A'B' (thật/ảo đúng vật lí), kí hiệu R1/R2/U/A/V, vectơ lực và tỉ xích, nguyên tố (Z, p, n, e) PHẢI ĐÚNG 100% VỚI CÂU HỎI VÀ LỜI GIẢI.
    - TUYỆT ĐỐI KHÔNG dùng transform="scale(1, -1)" hay scaleY(-1). Trên trục tung SVG, y nhỏ nằm phía trên (giá trị lớn), y lớn nằm phía dưới (giá trị nhỏ).
 2. PHÂN BIỆT RÕ CÂU HỎI YÊU CẦU TỰ VẼ vs ĐÁP ÁN:
-   - Nếu mục có loai = "Hình vẽ CÂU HỎI" mà đề bài yêu cầu học sinh tự vẽ từ dữ kiện chữ (vd: "Hãy vẽ đồ thị quãng đường - thời gian...", "Hãy vẽ các hình chiếu...", "Vẽ sơ đồ mạch điện...") và KHÔNG cho hình sẵn để quan sát -> chọn mode: "none" (không làm lộ đáp án trên đề thi).
-   - Nếu mục có loai = "Hình vẽ ĐÁP ÁN tự luận" -> BẮT BUỘC vẽ hình đáp án hoàn chỉnh, chính xác tuyệt đối với đề bài và lời giải!
+   - Nếu mục có loai = "Hình vẽ CÂU HỎI" mà đề bài yêu cầu học sinh tự vẽ từ dữ kiện chữ (vd: "Hãy vẽ đồ thị quãng đường - thời gian...", "Hãy vẽ các hình chiếu...", "Vẽ sơ đồ mạch điện...", "Dựng ảnh...") và KHÔNG cho hình sẵn để quan sát -> chọn mode: "none" (không làm lộ đáp án trên đề thi).
+   - Nếu mục có loai = "Hình vẽ ĐÁP ÁN tự luận" -> BẮT BUỘC vẽ hình ĐÁP ÁN HOÀN CHỈNH (đã giải/dựng/vẽ đầy đủ ảnh A'B', 3 hình chiếu với kích thước đề cho, đồ thị đủ điểm tọa độ, đường cao/tiếp tuyến hình học, sơ đồ mạch điện đủ thông số, bảng biến thiên đúng nghiệm cực trị), chính xác tuyệt đối với đề bài và lời giải!
    - TUYỆT ĐỐI KHÔNG vẽ hình thuộc bộ môn khác (vd: không đưa bản vẽ hình chiếu Công nghệ vào câu hỏi Hóa học/Sinh học/Vật lí/Toán học không liên quan).
 3. Chỉ chọn mode: "web_image" hoặc "ai_image" khi câu hỏi thực sự cần ảnh thế giới thực (tế bào, giải phẫu, động thực vật, bản đồ địa lí, di tích lịch sử, dụng cụ thí nghiệm thực tế) ĐÚNG MÔN HỌC:
    - webSearchQuery PHẢI là cụm tiếng Anh khoa học chính xác đúng môn (vd: "plant cell structure diagram", "human heart anatomy diagram").

@@ -58,11 +58,14 @@ function subjectMatchesList(normSub: string, allowedSubjects?: string[]): boolea
 export function buildStrictCurriculumLockInstruction(subject: string = '', grade: string = ''): string {
   const cleanSub = (subject || '').trim() || 'đúng môn học đã chọn';
   const cleanGrade = extractGradeNumber(grade) || (grade || '').trim() || 'đúng khối lớp đã chọn';
-  return `QUY TẮC KHÓA CHẶT CHƯƠNG TRÌNH GDPT 2018 (CHỐNG NHẦM LẪN LỚP / BÀI):
-- CHỈ SỬ DỤNG 100% kiến thức, thuật ngữ, công thức và Yêu cầu cần đạt (YCCĐ) thuộc đúng MÔN "${cleanSub}" – LỚP ${cleanGrade} theo Thông tư 32/2018/TT-BGDĐT (CT GDPT 2018).
+  return `QUY TẮC KHÓA CHẶT CHƯƠNG TRÌNH GDPT 2018 (ĐÚNG MÔN – ĐÚNG LỚP – NGÔN NGỮ SƯ PHẠM PHỔ THÔNG):
+- CHỈ SỬ DỤNG 100% kiến thức, thuật ngữ, công thức và Yêu cầu cần đạt (YCCĐ) thuộc đúng MÔN "${cleanSub}" – LỚP ${cleanGrade} theo Thông tư 32/2018/TT-BGDĐT (CT GDPT 2018) và SGK hiện hành.
 - TUYỆT ĐỐI KHÔNG lấy chủ đề, đơn vị kiến thức, YCCĐ hoặc câu hỏi của LỚP KHÁC (dù có tên mạch kiến thức tương đồng) hoặc của MÔN KHÁC:
-  + Ví dụ cảnh báo: Tin học 6/7/8/9 đều có mạch "Máy tính và cộng đồng", "Tổ chức lưu trữ"; Toán 7/8/9/10/12 đều có "Hàm số", "Tam giác", "Thống kê"; KHTN 6/7/8/9 đều có "Ánh sáng", "Điện", "Chất", "Vật sống" — BẮT BUỘC đối chiếu đúng chuẩn LỚP ${cleanGrade} (VD: Hàm số lớp 8 là hàm số bậc nhất y = ax + b, KHÔNG lấy parabol lớp 9 hay cực trị lớp 12; Ánh sáng lớp 7 là phản xạ gương phẳng, KHÔNG lấy thấu kính lớp 9; Điện lớp 8 là mạch điện & I, U, KHÔNG lấy định luật Ohm lớp 9).
-- ĐỒNG BỘ 1-1 TỪNG DÒNG: Ở mỗi dòng của Ma trận và Bản đặc tả, trường learningObjectives CHỈ ĐƯỢC VIẾT YCCĐ cho CHÍNH unitName của dòng đó (không chép YCCĐ của bài khác/lớp khác); và từng câu hỏi trong đề thi PHẢI bám sát đúng unitName + learningObjectives của hàng đó ở Lớp ${cleanGrade}.`;
+  + Ví dụ cảnh báo: Tin học 6/7/8/9 đều có "Máy tính và cộng đồng", "Tổ chức lưu trữ"; Toán 6/7/8/9/10/12 đều có "Hàm số", "Tam giác", "Thống kê"; KHTN 6/7/8/9 đều có "Ánh sáng", "Điện", "Chất", "Vật sống"; Công nghệ 6/7/8/9 tách riêng (Lớp 6: Nhà ở/Thực phẩm/Trang phục; Lớp 7: Trồng trọt/Chăn nuôi/Lâm nghiệp/Thủy sản; Lớp 8: Vật liệu cơ khí/Bản vẽ kĩ thuật/Truyền chuyển động/An toàn điện). BẮT BUỘC đối chiếu đúng chuẩn MÔN "${cleanSub}" – LỚP ${cleanGrade}.
+- NGÔN NGỮ DỄ HIỂU, CHUẨN PHỔ THÔNG — CẤM TỪ NGỮ HÀN LÂM / ĐẠI HỌC:
+  + Viết YCCĐ cụ thể, súc tích bằng các động từ quen thuộc trong CT GDPT 2018 như: "Nêu được...", "Kể tên được...", "Nhận biết được...", "Trình bày được...", "Mô tả được...", "Phân biệt được...", "Giải thích được vì sao...", "Tính được...", "Vẽ được...", "Thực hiện được...", "Vận dụng để giải quyết tình huống quen thuộc...".
+  + TUYỆT ĐỐI TRÁNH văn phong trừu tượng, hàn lâm hoặc quá cấp độ (như "luận giải bản chất khoa học", "hệ quy chiếu", "phương pháp luận", "cơ chế phức hợp", "tư duy phản biện đa chiều", hoặc nhắc "cực trị/đạo hàm/đẳng thức" cho học sinh lớp 6–7).
+- ĐỒNG BỘ 1-1 TỪNG DÒNG: Ở mỗi dòng của Ma trận và Bản đặc tả, trường learningObjectives CHỈ ĐƯỢC VIẾT YCCĐ cho CHÍNH unitName của dòng đó ở Lớp ${cleanGrade} (không chép nhầm sang bài khác/lớp khác); từng câu hỏi trong đề thi PHẢI khớp đúng Môn ${cleanSub} – Lớp ${cleanGrade}.`;
 }
 
 /**
@@ -815,7 +818,173 @@ export const SAMPLE_OBJECTIVES_DATABASE: GDPTObjectiveTemplate[] = [
       recognition: '- Nêu được khái niệm, vai trò của thiết kế kĩ thuật và các bước trong quy trình thiết kế kĩ thuật.\n- Kể tên được một số ngành nghề phổ biến trong lĩnh vực cơ khí và kĩ thuật điện cùng đặc điểm yêu cầu nghề nghiệp.',
       comprehension: '- Giải thích được nhiệm vụ cụ thể của từng bước trong quy trình thiết kế kĩ thuật (xác định vấn đề, đề xuất giải pháp, làm sản phẩm mẫu, thử nghiệm và điều chỉnh).\n- Phân tích được năng lực, phẩm chất cần thiết để theo đuổi ngành nghề cơ khí hoặc kĩ thuật điện.',
       application: '- Vận dụng quy trình thiết kế kĩ thuật để lập kế hoạch thiết kế một sản phẩm đơn giản phục vụ học tập hoặc đời sống gia đình.',
-      advanced: '- Xây dựng phương án tối ưu hóa sản phẩm kĩ thuật dựa trên đánh giá thử nghiệm và định hướng lộ trình học tập phù hợp với bản thân.',
+      advanced: '- Xây dựng phương án cải tiến sản phẩm kĩ thuật dựa trên đánh giá thử nghiệm và định hướng học tập phù hợp với bản thân.',
+    },
+  },
+
+  // =========================================================================
+  // 10. CÔNG NGHỆ LỚP 6 & LỚP 7 CHUẨN CT GDPT 2018
+  // =========================================================================
+  {
+    subjects: ['công nghệ'],
+    grades: ['6', 'lớp 6'],
+    unitKeywords: ['nhà ở', 'kiến trúc nhà ở', 'nhà ở thông minh', 'tiết kiệm năng lượng trong gia đình'],
+    objectives: {
+      recognition: '- Nêu được vai trò của nhà ở đối với đời sống con người và kể tên được các khu vực chính trong nhà ở.\n- Nhận biết được một số kiến trúc nhà ở đặc trưng của Việt Nam và đặc điểm của ngôi nhà thông minh.',
+      comprehension: '- Mô tả được các bước chính để xây dựng một ngôi nhà.\n- Giải thích được các cách sử dụng tiết kiệm năng lượng điện và chất đốt trong gia đình.',
+      application: '- Lựa chọn được cách sắp xếp đồ đạc gọn gàng và đề xuất việc làm cụ thể giúp tiết kiệm điện, nước trong gia đình.',
+      advanced: '- Đề xuất được ý tưởng cải tạo góc học tập hoặc không gian sinh hoạt trong nhà vừa tiện nghi vừa tiết kiệm năng lượng.',
+    },
+  },
+  {
+    subjects: ['công nghệ'],
+    grades: ['6', 'lớp 6'],
+    unitKeywords: ['bảo quản thực phẩm', 'chế biến thực phẩm', 'an toàn thực phẩm', 'dinh dưỡng'],
+    objectives: {
+      recognition: '- Kể tên được các nhóm chất dinh dưỡng chính và vai trò của thực phẩm đối với sức khỏe.\n- Nêu được các phương pháp bảo quản và chế biến thực phẩm phổ biến ở gia đình.',
+      comprehension: '- Phân biệt được các phương pháp chế biến thực phẩm không sử dụng nhiệt (trộn dầu giấm, muối chua...) và có sử dụng nhiệt (luộc, rán, hấp...).\n- Giải thích được vì sao cần giữ vệ sinh và an toàn thực phẩm khi bảo quản, chế biến.',
+      application: '- Xây dựng được thực đơn bữa ăn gia đình hợp lí và thực hiện được một món ăn đơn giản không sử dụng nhiệt đảm bảo vệ sinh.',
+      advanced: '- Tính toán chi phí và lên kế hoạch chuẩn bị bữa ăn cân đối dinh dưỡng cho gia đình trong một tình huống cụ thể.',
+    },
+  },
+  {
+    subjects: ['công nghệ'],
+    grades: ['6', 'lớp 6'],
+    unitKeywords: ['trang phục', 'thời trang', 'vải', 'sợi vải', 'sử dụng đồ dùng điện'],
+    objectives: {
+      recognition: '- Kể tên được các loại vải thông dụng (vải sợi thiên nhiên, vải sợi hóa học, vải sợi pha) và công dụng của trang phục.\n- Nêu được công dụng, cấu tạo cơ bản của một số đồ dùng điện trong gia đình (đèn điện, nồi cơm điện, bếp hồng ngoại...).',
+      comprehension: '- Phân biệt được đặc điểm của các loại vải và cách lựa chọn trang phục phù hợp với vóc dáng, lứa tuổi, hoàn cảnh.\n- Giải thích được cách sử dụng an toàn, đúng kĩ thuật các đồ dùng điện trong gia đình.',
+      application: '- Đọc được các kí hiệu giặt là trên nhãn quần áo và sử dụng an toàn các đồ dùng điện quen thuộc ở gia đình.',
+      advanced: '- Đề xuất được phương án lựa chọn trang phục hoặc đồ dùng điện gia đình tiết kiệm, an toàn và phù hợp ngân sách.',
+    },
+  },
+  {
+    subjects: ['công nghệ'],
+    grades: ['7', 'lớp 7'],
+    unitKeywords: ['trồng trọt', 'gieo trồng', 'chăm sóc cây trồng', 'thu hoạch', 'rừng', 'lâm nghiệp'],
+    objectives: {
+      recognition: '- Nêu được vai trò, triển vọng của trồng trọt và lâm nghiệp ở Việt Nam.\n- Kể tên được các bước trong quy trình trồng, chăm sóc, phòng trừ sâu bệnh và thu hoạch cây trồng phổ biến.',
+      comprehension: '- Giải thích được tác dụng của việc làm đất, bón phân, tưới tiêu và tỉa dặm đối với sự sinh trưởng của cây trồng.\n- Phân biệt được một số phương pháp nhân giống cây trồng vô tính (giâm cành, chiết cành, ghép).',
+      application: '- Thực hiện đúng kĩ thuật gieo hạt hoặc giâm cành một loại cây trồng quen thuộc và biết cách chăm sóc cây an toàn.',
+      advanced: '- Đề xuất được kế hoạch chăm sóc, bảo vệ vườn cây hoặc góc xanh trường học vừa cho năng suất cao vừa thân thiện môi trường.',
+    },
+  },
+  {
+    subjects: ['công nghệ'],
+    grades: ['7', 'lớp 7'],
+    unitKeywords: ['chăn nuôi', 'vật nuôi', 'thức ăn vật nuôi', 'phòng trị bệnh cho vật nuôi', 'thủy sản'],
+    objectives: {
+      recognition: '- Nêu được vai trò của chăn nuôi và thủy sản; kể tên được một số vật nuôi, thủy sản phổ biến ở địa phương.\n- Nêu được các bước nuôi dưỡng, chăm sóc và phòng bệnh cơ bản cho vật nuôi.',
+      comprehension: '- Giải thích được ý nghĩa của việc vệ sinh chuồng trại, tiêm phòng vắc-xin và bảo vệ môi trường nước nuôi thủy sản.\n- Phân biệt được các nhóm thức ăn chính của vật nuôi.',
+      application: '- Vận dụng kiến thức để đề xuất cách chăm sóc phù hợp cho vật nuôi theo từng giai đoạn phát triển hoặc bảo vệ môi trường ao nuôi.',
+      advanced: '- Xây dựng được quy trình chăm sóc vật nuôi/cá cảnh an toàn dịch bệnh, tiết kiệm chi phí tại hộ gia đình.',
+    },
+  },
+
+  // =========================================================================
+  // 11. TIN HỌC LỚP 6, 7, 8, 9 CHUẨN CT GDPT 2018
+  // =========================================================================
+  {
+    subjects: ['tin học', 'tin'],
+    grades: ['6', 'lớp 6', '7', 'lớp 7', '8', 'lớp 8', '9', 'lớp 9'],
+    unitKeywords: ['thông tin', 'dữ liệu', 'biểu diễn thông tin', 'lưu trữ thông tin', 'tìm kiếm thông tin', 'mạng máy tính', 'internet'],
+    objectives: {
+      recognition: '- Nêu được khái niệm thông tin, dữ liệu và các đơn vị đo lượng thông tin cơ bản (bit, byte, KB, MB, GB).\n- Nhận biết được các thành phần chính của mạng máy tính, thiết bị kết nối và lợi ích của Internet.',
+      comprehension: '- Phân biệt được thông tin và vật mang tin; giải thích được cách tổ chức thư mục và tệp tin hợp lí.\n- Trình bày được quy tắc sử dụng từ khóa để tìm kiếm thông tin chính xác trên Internet.',
+      application: '- Thực hiện được việc sắp xếp cây thư mục, tìm kiếm tài liệu học tập trên mạng an toàn và hiệu quả.',
+      advanced: '- Đánh giá được độ tin cậy của nguồn thông tin trên mạng và tổ chức hệ thống lưu trữ phục vụ học tập khoa học.',
+    },
+  },
+  {
+    subjects: ['tin học', 'tin'],
+    grades: ['6', 'lớp 6', '7', 'lớp 7', '8', 'lớp 8', '9', 'lớp 9'],
+    unitKeywords: ['đạo đức', 'pháp luật', 'an toàn thông tin', 'văn hóa mạng', 'bắt nạt qua mạng', 'bản quyền số'],
+    objectives: {
+      recognition: '- Nêu được các hành vi vi phạm đạo đức, pháp luật và mất an toàn thường gặp trên môi trường số.\n- Nhận biết được quy định cơ bản về bảo vệ thông tin cá nhân và tôn trọng bản quyền số.',
+      comprehension: '- Giải thích được tác hại của việc chia sẻ thông tin sai sự thật, bắt nạt qua mạng hoặc vi phạm bản quyền.\n- Trình bày được cách ứng xử văn minh khi giao tiếp trên mạng.',
+      application: '- Xử lí được các tình huống thường gặp khi nhận tin nhắn lừa đảo, tin giả hoặc bị quấy rối trên mạng.',
+      advanced: '- Đề xuất bộ quy tắc ứng xử an toàn, có trách nhiệm trong không gian mạng cho lớp hoặc nhóm học tập.',
+    },
+  },
+  {
+    subjects: ['tin học', 'tin'],
+    grades: ['7', 'lớp 7', '8', 'lớp 8', '9', 'lớp 9'],
+    unitKeywords: ['bảng tính', 'excel', 'công thức bảng tính', 'hàm trong bảng tính', 'sắp xếp', 'lọc dữ liệu', 'biểu đồ'],
+    objectives: {
+      recognition: '- Nhận biết được các thành phần trên trang tính (ô, hàng, cột, địa chỉ ô, khối ô) và cú pháp nhập công thức bắt đầu bằng dấu =.\n- Nêu được chức năng của các hàm cơ bản (SUM, AVERAGE, MAX, MIN, COUNT, IF...).',
+      comprehension: '- Phân biệt được địa chỉ tương đối và địa chỉ tuyệt đối; giải thích được kết quả khi sao chép công thức.\n- Giải thích được ý nghĩa của việc sắp xếp, lọc dữ liệu và chọn loại biểu đồ phù hợp.',
+      application: '- Viết được công thức, sử dụng đúng hàm để tính toán thống kê điểm số hoặc chi tiêu và tạo biểu đồ minh họa trên bảng tính.',
+      advanced: '- Thiết kế bảng tính tự động hóa thống kê có kết hợp nhiều hàm điều kiện, lọc dữ liệu và trình bày trực quan.',
+    },
+  },
+  {
+    subjects: ['tin học', 'tin'],
+    grades: ['6', 'lớp 6', '7', 'lớp 7', '8', 'lớp 8', '9', 'lớp 9'],
+    unitKeywords: ['thuật toán', 'lập trình', 'scratch', 'python', 'cấu trúc rẽ nhánh', 'cấu trúc lặp', 'gỡ lỗi'],
+    objectives: {
+      recognition: '- Nêu được khái niệm thuật toán và cách mô tả thuật toán bằng liệt kê các bước hoặc sơ đồ khối.\n- Nhận biết được các cấu trúc điều khiển cơ bản trong chương trình (tuần tự, rẽ nhánh, lặp) và các kiểu dữ liệu đơn giản.',
+      comprehension: '- Mô tả được hoạt động và kết quả thực hiện của một đoạn lệnh đơn giản có dùng cấu trúc rẽ nhánh hoặc vòng lặp.\n- Phát hiện được lỗi logic hoặc lỗi cú pháp trong kịch bản/chương trình ngắn.',
+      application: '- Viết được kịch bản hoặc chương trình ngắn giải quyết bài toán tính toán, xử lí dãy số hoặc trò chơi đơn giản.',
+      advanced: '- Cải tiến thuật toán để chương trình chạy gọn hơn, xử lí đúng nhiều trường hợp đầu vào và không bị lỗi.',
+    },
+  },
+
+  // =========================================================================
+  // 12. TOÁN THCS CHUẨN CT GDPT 2018 (LỚP 7, LỚP 8, LỚP 9)
+  // =========================================================================
+  {
+    subjects: ['toán', 'toán học', 'đại số', 'số học'],
+    grades: ['7', 'lớp 7'],
+    unitKeywords: ['số hữu tỉ', 'số thực', 'tỉ lệ thức', 'đại lượng tỉ lệ', 'căn bậc hai số học'],
+    objectives: {
+      recognition: '- Nhận biết được số hữu tỉ, số đối, số vô tỉ và tập hợp số thực R.\n- Nêu được tính chất của tỉ lệ thức và dãy tỉ số bằng nhau; công thức liên hệ hai đại lượng tỉ lệ thuận, tỉ lệ nghịch.',
+      comprehension: '- Thực hiện được các phép tính cộng, trừ, nhân, chia, lũy thừa với số hữu tỉ và làm tròn, ước lượng số thực.\n- Giải thích và sử dụng được tính chất tỉ lệ thức trong các bài toán chia tỉ lệ.',
+      application: '- Vận dụng kiến thức về tỉ lệ thuận, tỉ lệ nghịch và làm tròn số để giải bài toán thực tế (tính tiền hàng, năng suất, bản vẽ tỉ lệ).',
+      advanced: '- Vận dụng linh hoạt tính chất dãy tỉ số bằng nhau để giải bài toán tìm nhiều đại lượng chưa biết gắn với tình huống thực tế.',
+    },
+  },
+  {
+    subjects: ['toán', 'toán học', 'hình học'],
+    grades: ['7', 'lớp 7'],
+    unitKeywords: ['góc ở vị trí đặc biệt', 'đường thẳng song song', 'tiên đề euclid', 'tam giác bằng nhau', 'tam giác cân', 'đường đồng quy'],
+    objectives: {
+      recognition: '- Nhận biết được hai góc kề bù, hai góc đối đỉnh, góc so le trong, góc đồng vị.\n- Phát biểu được ba trường hợp bằng nhau của hai tam giác và định nghĩa tam giác cân, tam giác đều.',
+      comprehension: '- Giải thích được dấu hiệu nhận biết hai đường thẳng song song và tính số đo góc tạo bởi đường thẳng cắt hai đường thẳng song song.\n- Chứng minh được hai tam giác bằng nhau ở mức độ đơn giản.',
+      application: '- Vận dụng tính chất tổng ba góc trong tam giác, tam giác cân và đường trung trực, đường phân giác để tính góc, độ dài đoạn thẳng và chứng minh các đoạn thẳng bằng nhau.',
+      advanced: '- Phối hợp các trường hợp bằng nhau của tam giác và đường đồng quy để giải bài toán hình học tổng hợp hoặc đo đạc khoảng cách thực tế.',
+    },
+  },
+  {
+    subjects: ['toán', 'toán học', 'đại số'],
+    grades: ['8', 'lớp 8'],
+    unitKeywords: ['đa thức', 'hằng đẳng thức', 'phân thức đại số', 'hàm số bậc nhất', 'phương trình bậc nhất'],
+    objectives: {
+      recognition: '- Nhận biết được đơn thức, đa thức nhiều biến, bảy hằng đẳng thức đáng nhớ và phân thức đại số.\n- Nhận biết được khái niệm hàm số bậc nhất y = ax + b (a != 0) và phương trình bậc nhất một ẩn.',
+      comprehension: '- Thực hiện được các phép cộng, trừ, nhân, chia đa thức, phân thức và phân tích đa thức thành nhân tử.\n- Vẽ được đồ thị hàm số bậc nhất y = ax + b và xác định được hai đường thẳng song song hay cắt nhau qua hệ số góc.',
+      application: '- Vận dụng hằng đẳng thức để tính nhanh, rút gọn biểu thức và lập được phương trình bậc nhất giải bài toán thực tế (chuyển động, năng suất, mua bán).',
+      advanced: '- Vận dụng linh hoạt biến đổi đa thức, phân thức và đồ thị hàm số bậc nhất để giải bài toán thực tiễn nhiều bước.',
+    },
+  },
+  {
+    subjects: ['toán', 'toán học', 'hình học'],
+    grades: ['8', 'lớp 8'],
+    unitKeywords: ['tứ giác', 'hình thang', 'hình bình hành', 'hình chữ nhật', 'hình thoi', 'hình vuông', 'định lí thalès', 'tam giác đồng dạng', 'hình chóp tam giác đều', 'hình chóp tứ giác đều'],
+    objectives: {
+      recognition: '- Nhận biết được tính chất về cạnh, góc, đường chéo của hình thang cân, hình bình hành, hình chữ nhật, hình thoi, hình vuông.\n- Phát biểu được định lí Thalès, tính chất đường trung bình và định nghĩa hai tam giác đồng dạng; công thức diện tích xung quanh, thể tích hình chóp đều.',
+      comprehension: '- Giải thích được dấu hiệu nhận biết các tứ giác đặc biệt và chứng minh được hai tam giác đồng dạng theo các trường hợp.\n- Tính được độ dài đoạn thẳng bằng định lí Thalès và đường phân giác trong tam giác.',
+      application: '- Vận dụng tam giác đồng dạng và hình chóp đều để giải các bài toán thực tế như đo chiều cao cây/tòa nhà bằng bóng nắng hoặc tính thể tích vật dụng.',
+      advanced: '- Kết hợp định lí Thalès, tứ giác đặc biệt và tam giác đồng dạng để chứng minh các hệ thức hình học nhiều bước.',
+    },
+  },
+  {
+    subjects: ['toán', 'toán học', 'đại số', 'hình học'],
+    grades: ['9', 'lớp 9'],
+    unitKeywords: ['căn bậc hai', 'căn bậc ba', 'hệ phương trình', 'phương trình bậc hai', 'định lí viète', 'hệ thức lượng', 'đường tròn', 'góc với đường tròn'],
+    objectives: {
+      recognition: '- Nêu được điều kiện xác định của căn thức bậc hai, dạng tổng quát của hệ hai phương trình bậc nhất hai ẩn và phương trình bậc hai một ẩn.\n- Nhận biết được tỉ số lượng giác của góc nhọn (sin, cos, tan, cot), tiếp tuyến của đường tròn và góc ở tâm, góc nội tiếp.',
+      comprehension: '- Rút gọn được biểu thức chứa căn bậc hai đơn giản; giải được hệ phương trình bằng phương pháp thế hoặc cộng đại số và giải phương trình bậc hai bằng công thức nghiệm.\n- Sử dụng được định lí Viète và các hệ thức lượng trong tam giác vuông để tìm độ dài, góc.',
+      application: '- Lập hệ phương trình hoặc phương trình bậc hai giải quyết các bài toán thực tế và tính toán khoảng cách, góc nâng/góc hạ bằng tỉ số lượng giác.',
+      advanced: '- Vận dụng kết hợp định lí Viète, hàm số y = ax^2 hoặc tính chất tiếp tuyến – tứ giác nội tiếp để giải bài toán tổng hợp nhiều bước.',
     },
   },
 ];
@@ -949,45 +1118,82 @@ export function generateGDPTObjectives(
   const isScience = normSub.includes('khtn') || normSub.includes('tự nhiên') || normSub.includes('lí') || normSub.includes('hóa') || normSub.includes('sinh');
   const isEnglish = normSub.includes('anh') || normSub.includes('tiếng anh') || normSub.includes('english');
   const isHistoryOrGeo = normSub.includes('sử') || normSub.includes('địa');
-  const isTechOrInfo = normSub.includes('công nghệ') || normSub.includes('tin');
+  const isTech = normSub.includes('công nghệ');
+  const isInfo = normSub.includes('tin');
+  const gradeNum = parseInt(extractGradeNumber(grade) || '8', 10);
 
   if (isMath) {
+    const isLowerSecondaryEarly = gradeNum <= 7;
     return {
-      recognition: `- Nhận biết được khái niệm, định nghĩa, tính chất và công thức toán học của ${lowerName}.\n- Chỉ ra được các yếu tố, kí hiệu và điều kiện xác định của ${lowerName}.`,
-      comprehension: `- Giải thích được quy tắc biến đổi, mối liên hệ giữa các đại lượng hoặc tính chất hình học trong ${lowerName}.\n- Thực hiện được các bước giải bài toán cơ bản về ${lowerName}.`,
-      application: `- Vận dụng được kiến thức, định lí và công thức của ${lowerName} để giải các bài toán tổng hợp và bài toán gắn với thực tiễn.`,
+      recognition: isLowerSecondaryEarly
+        ? `- Nhận biết được khái niệm, tính chất và kí hiệu cơ bản của ${lowerName}.\n- Chỉ ra được các thành phần và điều kiện đơn giản trong ${lowerName}.`
+        : `- Nhận biết được khái niệm, tính chất, công thức và kí hiệu của ${lowerName}.\n- Xác định được các yếu tố và điều kiện áp dụng của ${lowerName}.`,
+      comprehension: isLowerSecondaryEarly
+        ? `- Giải thích được quy tắc tính toán, tính chất cơ bản của ${lowerName}.\n- Thực hiện đúng các bước giải bài tập quen thuộc về ${lowerName}.`
+        : `- Trình bày được cách biến đổi, mối liên hệ giữa các đại lượng hoặc tính chất hình học trong ${lowerName}.\n- Giải được các dạng bài tập cơ bản về ${lowerName}.`,
+      application: isLowerSecondaryEarly
+        ? `- Vận dụng được kiến thức về ${lowerName} để tính toán và giải quyết các bài toán gần gũi trong đời sống.`
+        : `- Vận dụng được kiến thức và công thức về ${lowerName} để giải các bài toán tổng hợp và bài toán gắn với thực tế.`,
     };
   }
 
   if (isLiterature) {
     return {
-      recognition: `- Nhận biết được thể loại, đề tài, ngôi kể, phương thức biểu đạt và bố cục của ${lowerName}.\n- Chỉ ra được các chi tiết, hình ảnh tiêu biểu, từ ngữ đặc sắc hoặc biện pháp tu từ trong ${lowerName}.`,
-      comprehension: `- Phân tích được ý nghĩa của các chi tiết, hình ảnh, mạch cảm xúc và thông điệp tư tưởng trong ${lowerName}.\n- Nêu được tác dụng của các biện pháp nghệ thuật và khái quát được chủ đề của ${lowerName}.`,
-      application: `- Viết được đoạn văn/bài văn hoàn chỉnh và rút ra bài học nhận thức, liên hệ nội dung ${lowerName} với thực tiễn đời sống.`,
+      recognition: `- Nhận biết được thể loại, đề tài, người kể chuyện, nhân vật và bố cục của ${lowerName}.\n- Chỉ ra được các chi tiết, hình ảnh tiêu biểu, từ ngữ và biện pháp tu từ trong văn bản.`,
+      comprehension: `- Hiểu và nêu được ý nghĩa của các chi tiết, hình ảnh, mạch cảm xúc và thông điệp trong ${lowerName}.\n- Phân tích được tác dụng của biện pháp tu từ và nội dung chính của văn bản.`,
+      application: `- Viết được đoạn văn hoặc bài văn trình bày suy nghĩ, liên hệ nội dung ${lowerName} với trải nghiệm và đời sống của bản thân.`,
     };
   }
 
   if (isScience) {
+    const combinedLower = `${lowerName} ${topicName || ''} ${extraContext || ''}`.toLowerCase();
+    const looksLikeBio = /(?:tế bào|cơ thể|hô hấp|tuần hoàn|tiêu hóa|bài tiết|thần kinh|sinh sản|di truyền|sinh thái|quang hợp|động vật|thực vật|vi khuẩn|nấm|môi trường)/i.test(combinedLower);
+    const looksLikeChem = /(?:chất|nguyên tử|nguyên tố|phân tử|dung dịch|hỗn hợp|acid|base|muối|oxide|phản ứng|kim loại|phi kim|nồng độ|tốc độ phản ứng|mol)/i.test(combinedLower);
+
+    if (looksLikeBio) {
+      return {
+        recognition: `- Kể tên và nhận biết được các đặc điểm, bộ phận hoặc vai trò cơ bản của ${lowerName}.\n- Nêu được khái niệm và ví dụ minh họa quen thuộc về ${lowerName}.`,
+        comprehension: `- Trình bày và giải thích được hoạt động, vai trò hoặc mối quan hệ giữa các yếu tố trong ${lowerName}.\n- Phân biệt, so sánh được các nhóm hoặc hiện tượng sinh học liên quan đến ${lowerName}.`,
+        application: `- Vận dụng kiến thức về ${lowerName} để giải thích các hiện tượng tự nhiên gần gũi và đề xuất cách chăm sóc sức khỏe, bảo vệ sinh vật, môi trường.`,
+      };
+    }
+
+    if (looksLikeChem) {
+      return {
+        recognition: `- Nêu được khái niệm, đặc điểm, tính chất vật lí hoặc tính chất hóa học cơ bản về ${lowerName}.\n- Nhận biết được tên gọi, kí hiệu hoặc dụng cụ thí nghiệm quen thuộc liên quan đến ${lowerName}.`,
+        comprehension: `- Phân biệt, so sánh được các chất hoặc hiện tượng và giải thích được dấu hiệu xảy ra trong ${lowerName}.\n- Viết được công thức hoặc phương trình minh họa phù hợp chương trình về ${lowerName}.`,
+        application: `- Vận dụng kiến thức về ${lowerName} để giải bài tập vừa sức và giải thích, xử lí một số tình huống trong đời sống hằng ngày.`,
+      };
+    }
+
     return {
-      recognition: `- Nêu được khái niệm, định nghĩa, quy luật, công thức hoặc đặc điểm cơ bản về ${lowerName}.\n- Nhận biết được các đại lượng, đơn vị đo, kí hiệu hoặc dụng cụ thí nghiệm liên quan đến ${lowerName}.`,
-      comprehension: `- Giải thích được nguyên lí, bản chất khoa học, cơ chế hoặc mối quan hệ giữa các yếu tố trong ${lowerName}.\n- Phân biệt, so sánh được các khái niệm, quá trình hoặc phân tích số liệu, sơ đồ về ${lowerName}.`,
-      application: `- Vận dụng được công thức, quy luật về ${lowerName} để tính toán, giải bài tập và giải thích các hiện tượng thực tế.`,
+      recognition: `- Nêu được khái niệm, quy tắc, công thức hoặc đặc điểm cơ bản về ${lowerName}.\n- Nhận biết được các đại lượng, đơn vị đo, kí hiệu hoặc dụng cụ thực hành liên quan đến ${lowerName}.`,
+      comprehension: `- Giải thích được các hiện tượng, quá trình hoặc mối liên hệ giữa các đại lượng trong ${lowerName}.\n- Đọc hiểu được số liệu, bảng biểu hoặc sơ đồ đơn giản về ${lowerName}.`,
+      application: `- Vận dụng được kiến thức, công thức về ${lowerName} để tính toán, làm bài tập và giải thích các hiện tượng thực tế quen thuộc.`,
     };
   }
 
   if (isHistoryOrGeo) {
     return {
-      recognition: `- Nêu được các mốc thời gian, địa điểm, nhân vật lịch sử, sự kiện tiêu biểu hoặc vị trí địa lí, phạm vi lãnh thổ của ${lowerName}.\n- Trình bày được diễn biến chính hoặc các đặc điểm tự nhiên, dân cư, kinh tế cơ bản của ${lowerName}.`,
-      comprehension: `- Giải thích được nguyên nhân, điều kiện hình thành và mối quan hệ nhân quả trong ${lowerName}.\n- Phân tích được ý nghĩa lịch sử, tác động kinh tế - xã hội hoặc đặc điểm phân bố của ${lowerName}.`,
-      application: `- Đánh giá được vai trò, rút ra bài học lịch sử hoặc xử lí bảng số liệu, biểu đồ, giải thích vấn đề thực tiễn về ${lowerName}.`,
+      recognition: `- Nêu được các mốc thời gian, địa điểm, nhân vật, sự kiện tiêu biểu hoặc đặc điểm địa lí của ${lowerName}.\n- Trình bày được những nét chính về diễn biến hoặc đặc điểm tự nhiên, dân cư, kinh tế của ${lowerName}.`,
+      comprehension: `- Giải thích được nguyên nhân, điều kiện hình thành và mối liên hệ giữa các sự kiện hoặc đặc điểm địa lí trong ${lowerName}.\n- Nêu được ý nghĩa, tác động của ${lowerName} đối với đời sống và xã hội.`,
+      application: `- Đọc hiểu được lược đồ, bảng số liệu, biểu đồ đơn giản hoặc liên hệ thực tế, rút ra bài học từ ${lowerName}.`,
     };
   }
 
-  if (isTechOrInfo) {
+  if (isInfo) {
     return {
-      recognition: `- Nêu được khái niệm, vai trò, cấu tạo, thông số kĩ thuật hoặc quy tắc cơ bản của ${lowerName}.\n- Nhận biết được các kí hiệu quy ước, thành phần giao diện, thiết bị hoặc dụng cụ sử dụng trong ${lowerName}.`,
-      comprehension: `- Giải thích được nguyên lí làm việc, chức năng của từng bộ phận hoặc ý nghĩa của các bước quy trình trong ${lowerName}.\n- Đọc hiểu được bản vẽ kĩ thuật, sơ đồ khối hoặc thuật toán liên quan đến ${lowerName}.`,
-      application: `- Thiết kế, biểu diễn bản vẽ, lập trình hoặc thực hành xử lí tình huống thực tế đảm bảo đúng quy chuẩn kĩ thuật về ${lowerName}.`,
+      recognition: `- Nêu được khái niệm, công dụng và các thành phần cơ bản trong ${lowerName}.\n- Nhận biết được các nút lệnh, thao tác, câu lệnh hoặc quy tắc an toàn khi sử dụng ${lowerName}.`,
+      comprehension: `- Giải thích được chức năng của từng công cụ, bước thực hiện hoặc cấu trúc lệnh liên quan đến ${lowerName}.\n- Mô tả được kết quả khi thực hiện quy trình xử lí thông tin hoặc chương trình ngắn về ${lowerName}.`,
+      application: `- Thực hành sử dụng phần mềm, công cụ số hoặc viết được các bước xử lí, chương trình đơn giản giải quyết nhiệm vụ học tập về ${lowerName}.`,
+    };
+  }
+
+  if (isTech) {
+    return {
+      recognition: `- Nêu được khái niệm, vai trò và đặc điểm cơ bản của ${lowerName}.\n- Nhận biết được các dụng cụ, vật liệu, thiết bị hoặc bộ phận chính liên quan đến ${lowerName}.`,
+      comprehension: `- Giải thích được công dụng, yêu cầu kĩ thuật và các bước thực hiện công việc liên quan đến ${lowerName}.\n- Lựa chọn được phương án, dụng cụ hoặc quy trình phù hợp với điều kiện thực tế về ${lowerName}.`,
+      application: `- Thực hiện đúng quy trình, thao tác an toàn hoặc vận dụng kiến thức về ${lowerName} vào giải quyết tình huống thực tế ở gia đình, trường học.`,
     };
   }
 
@@ -1000,9 +1206,9 @@ export function generateGDPTObjectives(
   }
 
   return {
-    recognition: `- Nêu được khái niệm, định nghĩa và các đặc điểm, yếu tố cơ bản của ${lowerName}.\n- Nhận biết và chỉ ra đúng các biểu hiện, quy tắc hoặc thành phần của ${lowerName}.`,
-    comprehension: `- Giải thích được nguyên lí, tính chất, ý nghĩa và mối liên hệ giữa các yếu tố trong ${lowerName}.\n- Phân biệt, so sánh được các đặc điểm đặc trưng của ${lowerName}.`,
-    application: `- Vận dụng được kiến thức, kĩ năng về ${lowerName} để giải quyết bài tập và xử lí các tình huống thực tế.`,
+    recognition: `- Nêu được khái niệm, đặc điểm và các nội dung cơ bản của ${lowerName}.\n- Nhận biết và chỉ ra được các yếu tố, quy tắc quen thuộc trong ${lowerName}.`,
+    comprehension: `- Trình bày và giải thích được ý nghĩa, mối liên hệ giữa các nội dung trong ${lowerName}.\n- Phân biệt, so sánh được các trường hợp hoặc đặc điểm của ${lowerName}.`,
+    application: `- Vận dụng được kiến thức, kĩ năng về ${lowerName} để trả lời câu hỏi, làm bài tập và xử lí tình huống thực tế gần gũi.`,
   };
 }
 
@@ -1043,19 +1249,34 @@ export function generateTraditionalGDPTObjectives(
     'nội dung bài học';
   const lowerName = cleanName.charAt(0).toLowerCase() + cleanName.slice(1);
   const normSub = (subject || '').toLowerCase().trim();
+  const gradeNum = parseInt(extractGradeNumber(grade) || '8', 10);
 
-  let advanced = `- Giải quyết được các bài toán tổng hợp nâng cao hoặc thiết kế phương án xử lí tình huống thực tiễn gắn với ${lowerName}.`;
+  let advanced = `- Vận dụng linh hoạt kiến thức về ${lowerName} để giải quyết tình huống thực tế mới hoặc câu hỏi tổng hợp vừa sức.`;
 
   if (normSub.includes('toán')) {
-    advanced = `- Giải được bài toán cực trị, chứng minh đẳng thức/bất đẳng thức hoặc mô hình hóa bài toán thực tiễn phức tạp về ${lowerName}.`;
+    if (gradeNum <= 7) {
+      advanced = `- Vận dụng linh hoạt kiến thức về ${lowerName} để giải các bài toán thực tế nhiều bước hoặc bài toán suy luận.`;
+    } else if (gradeNum <= 9) {
+      advanced = `- Phối hợp kiến thức về ${lowerName} để giải bài toán chứng minh, tính toán nhiều bước hoặc tình huống thực tế gắn với đời sống.`;
+    } else {
+      advanced = `- Vận dụng tổng hợp kiến thức về ${lowerName} để giải quyết bài toán tối ưu, chứng minh hoặc bài toán thực tiễn liên môn.`;
+    }
   } else if (normSub.includes('văn') || normSub.includes('ngữ')) {
-    advanced = `- Đánh giá, so sánh mở rộng giá trị tư tưởng và nghệ thuật của ${lowerName}; viết bài văn nghị luận sáng tạo, lập luận chặt chẽ và có góc nhìn sâu sắc.`;
+    advanced = `- Bày tỏ quan điểm, nhận xét sâu sắc về giá trị nội dung và nghệ thuật của ${lowerName}; viết được đoạn/bài văn giàu sức thuyết phục.`;
   } else if (normSub.includes('khtn') || normSub.includes('tự nhiên') || normSub.includes('lí') || normSub.includes('hóa') || normSub.includes('sinh')) {
-    advanced = `- Giải được bài tập định lượng tổng hợp nhiều bước, thiết kế phương án thí nghiệm kiểm chứng hoặc đề xuất giải pháp thực tiễn gắn với ${lowerName}.`;
-  } else if (normSub.includes('công nghệ') || normSub.includes('tin')) {
-    advanced = `- Thiết kế, hoàn thiện bản vẽ kĩ thuật/chương trình hoặc đánh giá, tối ưu hóa quy trình kĩ thuật thực tiễn về ${lowerName}.`;
+    const combinedLower = `${lowerName} ${topicName || ''} ${extraContext || ''}`.toLowerCase();
+    const looksLikeBio = /(?:tế bào|cơ thể|hô hấp|tuần hoàn|tiêu hóa|bài tiết|thần kinh|sinh sản|di truyền|sinh thái|quang hợp|động vật|thực vật|vi khuẩn)/i.test(combinedLower);
+    if (looksLikeBio) {
+      advanced = `- Đề xuất được cách bảo vệ sức khỏe, chăm sóc sinh vật hoặc giải thích tình huống thực tế mới dựa trên kiến thức về ${lowerName}.`;
+    } else {
+      advanced = `- Vận dụng linh hoạt công thức, kiến thức về ${lowerName} để giải bài tập có nhiều bước tính hoặc đề xuất phương án thực hành phù hợp thực tế.`;
+    }
+  } else if (normSub.includes('công nghệ')) {
+    advanced = `- Đề xuất được giải pháp cải tiến, lựa chọn phương án tiết kiệm và an toàn khi vận dụng ${lowerName} vào đời sống thực tế.`;
+  } else if (normSub.includes('tin')) {
+    advanced = `- Thiết kế, hoàn thiện sản phẩm số, bảng tính hoặc cải tiến đoạn chương trình chạy đúng và gọn hơn về ${lowerName}.`;
   } else if (normSub.includes('anh') || normSub.includes('english')) {
-    advanced = `- Synthesize and creatively apply advanced vocabulary and grammatical structures related to ${cleanName} to produce extended writing or solve complex communicative tasks.`;
+    advanced = `- Apply vocabulary and grammar related to ${cleanName} flexibly in extended writing or everyday communicative situations.`;
   }
 
   return {
@@ -1138,21 +1359,97 @@ function isPlaceholderOrTooShortObjective(
   }
 
   const targetGradeNum = extractGradeNumber(grade);
+  const gradeNumeric = parseInt(targetGradeNum || '0', 10);
   const lowerSubCheck = (subject || '').trim().toLowerCase();
   const lowerUnitCheck = (unitName || '').trim().toLowerCase();
-  // Chặn nội dung sai khối/sai bài trong môn Công nghệ 8 (ví dụ trộn Trồng trọt/Chăn nuôi lớp 7 hoặc Vật liệu mới lớp 11 vào Vật liệu cơ khí lớp 8)
-  if (lowerSubCheck.includes('công nghệ') && targetGradeNum === '8') {
+
+  // Chặn văn phong hàn lâm / rập khuôn cũ không phù hợp học sinh phổ thông
+  if (
+    lower.includes('hệ quy chiếu nhận thức') ||
+    lower.includes('tư duy phản biện đa chiều') ||
+    lower.includes('luận giải học thuật') ||
+    lower.includes('luận giải bản chất khoa học') ||
+    lower.includes('bản chất, ý nghĩa và phân biệt được các đặc điểm của') ||
+    lower.includes('giải thích được nguyên lí, bản chất khoa học, cơ chế') ||
+    (lowerSubCheck.includes('toán') && gradeNumeric > 0 && gradeNumeric <= 7 && (lower.includes('cực trị') || lower.includes('đẳng thức/bất đẳng thức')))
+  ) {
+    return true;
+  }
+
+  // Chặn nhầm môn học rõ rệt (VD: lấy nội dung Công nghệ/KHTN vào Văn/Tin hoặc ngược lại)
+  if (lowerSubCheck.includes('văn') || lowerSubCheck.includes('ngữ văn')) {
+    if (/(?:mạch điện|vật liệu cơ khí|lực đẩy archimedes|cân bằng phương trình hóa học|hằng đẳng thức)/i.test(lower)) {
+      return true;
+    }
+  } else if (lowerSubCheck.includes('toán')) {
+    if (/(?:trồng trọt|chăn nuôi|vật liệu cơ khí|hệ tuần hoàn|quang hợp ở thực vật|phương trình hóa học)/i.test(lower)) {
+      return true;
+    }
+  } else if (lowerSubCheck.includes('tin')) {
+    if (/(?:trồng trọt|chăn nuôi|vật liệu cơ khí|phản ứng hóa học|bản vẽ nhà)/i.test(lower)) {
+      return true;
+    }
+  }
+
+  // Chặn nội dung sai khối/sai bài trong môn Công nghệ 6, 7, 8
+  if (lowerSubCheck.includes('công nghệ') && targetGradeNum) {
     if (
-      lower.includes('trồng trọt') ||
-      lower.includes('chăn nuôi') ||
-      lower.includes('cây trồng') ||
-      lower.includes('vật nuôi')
+      targetGradeNum !== '7' &&
+      (lower.includes('trồng trọt') ||
+        lower.includes('chăn nuôi') ||
+        lower.includes('cây trồng') ||
+        lower.includes('vật nuôi') ||
+        lower.includes('nuôi thủy sản'))
     ) {
       return true;
     }
     if (
+      targetGradeNum === '8' &&
       (lowerUnitCheck.includes('vật liệu cơ khí') || lowerUnitCheck.includes('kim loại đen')) &&
-      (lower.includes('vật liệu mới') || lower.includes('mạch điện') || lower.includes('bản vẽ nhà'))
+      (lower.includes('vật liệu mới') || lower.includes('mạch điện') || lower.includes('bản vẽ nhà') || lower.includes('lập trình'))
+    ) {
+      return true;
+    }
+    if (
+      targetGradeNum === '7' &&
+      (lower.includes('vật liệu cơ khí') || lower.includes('bản vẽ chi tiết') || lower.includes('truyền chuyển động'))
+    ) {
+      return true;
+    }
+  }
+
+  // Chặn nhầm khối lớp trong Toán THCS / THPT và KHTN 6-9
+  if (lowerSubCheck.includes('toán') && gradeNumeric > 0) {
+    if (
+      gradeNumeric <= 7 &&
+      /(?:đạo hàm|tích phân|nguyên hàm|đường tiệm cận|tọa độ không gian oxyz|định lí viète|vi-ét|phương trình bậc hai|hệ thức lượng)/i.test(lower)
+    ) {
+      return true;
+    }
+    if (
+      gradeNumeric <= 8 &&
+      /(?:đạo hàm|tích phân|nguyên hàm|đường tiệm cận|tọa độ không gian oxyz|logarit|số phức|góc nội tiếp)/i.test(lower)
+    ) {
+      return true;
+    }
+  }
+
+  if ((lowerSubCheck.includes('khtn') || lowerSubCheck.includes('khoa học tự nhiên')) && gradeNumeric > 0) {
+    if (
+      gradeNumeric === 6 &&
+      /(?:định luật ohm|áp suất chất lỏng|lực đẩy archimedes|thấu kính hội tụ|thấu kính phân kì|quy luật menđen|phân li độc lập|alkane|alkene|ester)/i.test(lower)
+    ) {
+      return true;
+    }
+    if (
+      gradeNumeric === 7 &&
+      /(?:định luật ohm|áp suất chất lỏng|lực đẩy archimedes|thấu kính hội tụ|quy luật menđen|ester|polymer)/i.test(lower)
+    ) {
+      return true;
+    }
+    if (
+      gradeNumeric === 8 &&
+      /(?:khúc xạ ánh sáng|thấu kính hội tụ|thấu kính phân kì|cảm ứng điện từ|dòng điện xoay chiều|quy luật menđen|đột biến gen|alkane|alkene|ester)/i.test(lower)
     ) {
       return true;
     }
@@ -1436,12 +1733,12 @@ export function parseUserCustomObjectives(
     }
   }
 
-  // Phát triển trực tiếp các yêu cầu cần đạt theo 4 mức độ gắn với nội dung hạt nhân và đơn vị kiến thức (không dùng câu dẫn)
+  // Phát triển trực tiếp các yêu cầu cần đạt theo 4 mức độ gắn với nội dung hạt nhân và đơn vị kiến thức (ngôn ngữ phổ thông dễ hiểu, không dùng câu dẫn hay từ ngữ hàn lâm)
   const coreKernel = extractCoreKnowledgeKernel(allCoreItems, cleanUnit, cleanTopic);
-  const directRec = `- Nêu được khái niệm, đặc điểm và các yếu tố cơ bản về ${coreKernel}.`;
-  const directComp = `- Giải thích được bản chất, ý nghĩa và phân biệt được các đặc điểm của ${coreKernel}.`;
-  const directApp = `- Vận dụng được kiến thức, công thức về ${coreKernel} để tính toán, giải bài tập và giải thích hiện tượng thực tế.`;
-  const directAdv = `- Giải quyết được bài toán tổng hợp nhiều bước hoặc tình huống thực tiễn gắn với ${coreKernel}.`;
+  const directRec = `- Nêu và nhận biết được các kiến thức cơ bản về ${coreKernel}.`;
+  const directComp = `- Trình bày, giải thích và phân biệt được các nội dung chính của ${coreKernel}.`;
+  const directApp = `- Vận dụng được kiến thức về ${coreKernel} để làm bài tập và giải quyết tình huống quen thuộc trong đời sống.`;
+  const directAdv = `- Vận dụng linh hoạt kiến thức về ${coreKernel} để giải quyết bài tập nhiều bước hoặc tình huống thực tế mới.`;
 
   return {
     recognition: mergeUniqueBulletLines(
@@ -2243,7 +2540,7 @@ export const BLOOM_GDPT_VERBS = {
     'Phân tích được...',
     'Lấy được ví dụ minh họa...',
     'Lựa chọn được...',
-    'Mô tả được cơ chế/quy luật...',
+    'Mô tả được hiện tượng, quá trình hoặc quy luật...',
     'Biểu diễn được...',
   ],
   application: [

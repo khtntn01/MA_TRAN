@@ -1,6 +1,8 @@
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
+import dns from 'dns';
+import net from 'net';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import dotenv from 'dotenv';
 import mammoth from 'mammoth';
@@ -54,6 +56,7 @@ import {
   buildGenerateFromUploadedMatrixSystemPrompt,
   buildGenerateExamFromMatrixContents,
   finalizeGeneratedMatrixExam,
+  fillMissingAnswerDiagramsOnExam,
 } from './src/utils/uploadedMatrixPrompts';
 import {
   repairExamDiagramsUsingCaller,
@@ -362,6 +365,105 @@ app.get('/api/app-version', (req, res) => {
   });
 });
 
+function isPrivateOrLocalIp(ip: string): boolean {
+  const clean = (ip || '').trim().toLowerCase();
+  if (!clean) return true;
+  if (clean === '::1' || clean === '::' || clean.startsWith('fe80:') || clean.startsWith('fc') || clean.startsWith('fd')) {
+    return true;
+  }
+  const v4 = clean.startsWith('::ffff:') ? clean.slice(7) : clean;
+  if (net.isIPv4(v4)) {
+    const parts = v4.split('.').map((n) => parseInt(n, 10));
+    if (parts.length !== 4 || parts.some((n) => isNaN(n))) return true;
+    const [a, b] = parts;
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  return false;
+}
+
+// Proxy external educational images safely to base64 Data URL for CORS-free Word .docx export
+app.get('/api/proxy-image-base64', async (req, res) => {
+  try {
+    const rawUrl = String(req.query?.url || '').trim();
+    if (!rawUrl) {
+      return res.status(400).json({ error: 'Thiếu tham số url.' });
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return res.status(400).json({ error: 'URL không hợp lệ.' });
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return res.status(400).json({ error: 'Chỉ hỗ trợ URL HTTP/HTTPS.' });
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      (net.isIP(host) !== 0 && isPrivateOrLocalIp(host))
+    ) {
+      return res.status(403).json({ error: 'Không cho phép truy cập địa chỉ nội bộ.' });
+    }
+
+    const resolvedIps = await dns.promises.lookup(host, { all: true }).catch(() => []);
+    if (!resolvedIps.length || resolvedIps.some((r) => isPrivateOrLocalIp(r.address))) {
+      return res.status(403).json({ error: 'Địa chỉ đích không hợp lệ hoặc nằm trong mạng nội bộ.' });
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    let upstream: Response;
+    try {
+      upstream = await fetch(parsed.toString(), {
+        headers: {
+          'User-Agent': 'EduMatrixApp/1.2 (+https://github.com)',
+          Accept: 'image/*,*/*;q=0.8',
+        },
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    if (!upstream.ok) {
+      return res.status(502).json({ error: `Không tải được ảnh nguồn (${upstream.status}).` });
+    }
+
+    const contentType = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    const allowedMime =
+      contentType.startsWith('image/') &&
+      (contentType.includes('png') ||
+        contentType.includes('jpeg') ||
+        contentType.includes('jpg') ||
+        contentType.includes('webp') ||
+        contentType.includes('gif') ||
+        contentType.includes('svg'));
+    if (!allowedMime) {
+      return res.status(415).json({ error: 'Định dạng tài nguyên không phải hình ảnh hợp lệ.' });
+    }
+
+    const arrBuf = await upstream.arrayBuffer();
+    if (arrBuf.byteLength === 0 || arrBuf.byteLength > 5 * 1024 * 1024) {
+      return res.status(413).json({ error: 'Kích thước ảnh vượt quá giới hạn cho phép (5MB).' });
+    }
+
+    const b64 = Buffer.from(arrBuf).toString('base64');
+    return res.json({
+      success: true,
+      mimeType: contentType,
+      dataUrl: `data:${contentType};base64,${b64}`,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Lỗi tải ảnh qua proxy.' });
+  }
+});
+
 // Check for newer release from author's GitHub repo / Releases / manifest URL
 app.post('/api/check-update', async (req, res) => {
   try {
@@ -511,7 +613,7 @@ CẤU TRÚC ĐỀ THEO CÔNG VĂN 7991/BGDĐT-GDTrH:
 Yêu cầu cần đạt trong Bản đặc tả:
 - NẾU GIÁO VIÊN NHẬP YÊU CẦU CẦN ĐẠT CỐT LÕI: Ngoài việc giữ nguyên đầy đủ những yêu cầu cần đạt cốt lõi mà người dùng đã nhập, AI BẮT BUỘC dựa vào những yêu cầu cần đạt cốt lõi đó kết hợp với các mức độ nhận thức (Nhận biết, Thông hiểu, Vận dụng), tên đơn vị kiến thức (unitName) và tên chủ đề (topicName) để SUY NGHĨ, PHÁT TRIỂN VÀ BỔ SUNG các yêu cầu cần đạt phù hợp với nội dung từng mức độ của đơn vị kiến thức và chủ đề đó.
 - BẮT BUỘC phải có ĐẦY ĐỦ tất cả các mức độ nhận thức: Nhận biết (- ...), Thông hiểu (- ...), Vận dụng (- ...). TUYỆT ĐỐI KHÔNG ĐƯỢC BỎ TRỐNG bất kỳ mức độ nhận thức nào, đặc biệt khi có câu hỏi ở mức độ Thông hiểu, Vận dụng, Vận dụng cao thì phần Yêu cầu cần đạt BẮT BUỘC phải ghi đầy đủ nội dung yêu cầu cần đạt của các mức độ đó.
-- Đúng chuẩn cần đạt của CT GDPT 2018 cho môn học và lớp được yêu cầu.
+- Đúng chuẩn cần đạt của CT GDPT 2018 cho môn học và lớp được yêu cầu; dùng ngôn ngữ phổ thông cụ thể, dễ hiểu theo SGK hiện hành (cấm dùng từ ngữ hàn lâm, trừu tượng, quá cấp độ hoặc nhầm sang môn/lớp khác).
 - Ghi rõ số câu hỏi và mã định danh câu / năng lực (ví dụ: "(1)", "(C1, NL1)").
 
 ${buildStrictCurriculumLockInstruction(subject, grade)}
@@ -673,15 +775,16 @@ app.post('/api/generate-gdpt-objectives', async (req, res) => {
 Nhiệm vụ của bạn là xây dựng Yêu cầu cần đạt (Bản đặc tả đề kiểm tra) CHÍNH XÁC cho đúng môn học, đúng khối lớp, đúng đơn vị kiến thức (bài học) và chủ đề được yêu cầu.
 
 QUY TẮC BẮT BUỘC:
-1. Nội dung phải hoàn toàn chính xác theo chuẩn kiến thức, kĩ năng của CT GDPT 2018 môn học "${subject || ''}" LỚP "${grade || ''}" (các bộ SGK hiện hành: Kết nối tri thức, Chân trời sáng tạo, Cánh diều). TUYỆT ĐỐI KHÔNG lấy YCCĐ của khối lớp khác hoặc bài học khác.
+1. Nội dung phải hoàn toàn chính xác theo chuẩn kiến thức, kĩ năng của CT GDPT 2018 môn học "${subject || ''}" LỚP "${grade || ''}" (các bộ SGK hiện hành: Kết nối tri thức, Chân trời sáng tạo, Cánh diều). TUYỆT ĐỐI KHÔNG lấy YCCĐ của khối lớp khác, môn học khác hoặc bài học khác. Viết bằng ngôn ngữ phổ thông gần gũi, dễ hiểu theo chuẩn CT GDPT 2018 — CẤM văn phong hàn lâm, đại học hay sáo rỗng.
+${buildStrictCurriculumLockInstruction(subject || '', grade || '')}
 2. NẾU NGƯỜI DÙNG ĐÃ NHẬP YÊU CẦU CẦN ĐẠT CỐT LÕI:
    - BẮT BUỘC GIỮ NGUYÊN và đưa đầy đủ các yêu cầu cần đạt cốt lõi mà người dùng đã nhập vào đúng mức độ nhận thức tương ứng.
    - ĐỒNG THỜI, dựa vào chính những yêu cầu cần đạt cốt lõi đó, kết hợp với nội dung của từng mức độ nhận thức, đơn vị kiến thức ("${unitName || ''}") và chủ đề ("${topicName || ''}"), hãy SUY NGHĨ VÀ PHÁT TRIỂN THÊM các yêu cầu cần đạt phù hợp cho đầy đủ tất cả các mức độ nhận thức.
-3. Phân chia rõ ràng các cấp độ nhận thức theo Bloom và Bộ GD&ĐT:
-   - recognition (Nhận biết): Dùng các động từ như 'Nêu được...', 'Nhận biết được...', 'Phát biểu được...', 'Liệt kê được...', 'Chỉ ra được...', 'Xác định được...'.
-   - comprehension (Thông hiểu): Dùng các động từ như 'Giải thích được...', 'Phân biệt được...', 'So sánh được...', 'Phân tích được...', 'Mô tả được...'.
-   - application (Vận dụng): Dùng các động từ như 'Vận dụng được...', 'Tính toán được...', 'Thực hành/Giải bài tập được...', 'Liên hệ giải thích hiện tượng thực tế...'.
-   ${includeAdvanced ? "- advanced (Vận dụng cao): Dùng các động từ như 'Vận dụng sáng tạo/tổng hợp kiến thức...', 'Giải quyết được bài toán/tình huống thực tiễn phức tạp...', 'Thiết kế/Đề xuất giải pháp...'." : ''}
+3. Phân chia rõ ràng các cấp độ nhận thức theo CT GDPT 2018 và Bộ GD&ĐT:
+   - recognition (Nhận biết): Dùng các động từ cụ thể như 'Nêu được...', 'Kể tên được...', 'Nhận biết được...', 'Phát biểu được...', 'Chỉ ra được...', 'Xác định được...'.
+   - comprehension (Thông hiểu): Dùng các động từ cụ thể như 'Giải thích được vì sao...', 'Phân biệt được...', 'So sánh được...', 'Trình bày được...', 'Mô tả được...'.
+   - application (Vận dụng): Dùng các động từ cụ thể như 'Vận dụng được...', 'Tính được...', 'Thực hành/Làm bài tập được...', 'Liên hệ giải thích tình huống thực tế gần gũi...'.
+   ${includeAdvanced ? "- advanced (Vận dụng cao): Dùng các động từ cụ thể vừa sức khối lớp như 'Vận dụng linh hoạt kiến thức để giải quyết tình huống thực tế mới...', 'Đề xuất cách làm/phương án phù hợp...'." : ''}
 4. Trả về định dạng JSON. Mỗi trường là các gạch đầu dòng '- ...', tuyệt đối không để trống bất kỳ mức độ nào.`;
 
     const textbookNote = buildTextbookReferenceInstruction(textbookData, subject || '', grade || '');
@@ -717,10 +820,21 @@ Yêu cầu xuất ra JSON tuân thủ đúng nội dung đơn vị kiến thức
     });
 
     const parsedData = safeParseAiJson(response.text, {});
+    const guarded = includeAdvanced
+      ? ensureTraditionalLearningObjectives(
+          { unitName: unitName || '', topicName: topicName || '', customObjectivesRaw: cleanCore, learningObjectives: parsedData },
+          subject || '',
+          grade || ''
+        )
+      : ensureCV7991LearningObjectives(
+          { unitName: unitName || '', topicName: topicName || '', customObjectivesRaw: cleanCore, learningObjectives: parsedData },
+          subject || '',
+          grade || ''
+        );
 
     return res.json({
       success: true,
-      data: parsedData,
+      data: guarded,
     });
   } catch (error: any) {
     console.error('Error generating GDPT objectives with Gemini:', error);
@@ -1616,19 +1730,6 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
         }
       );
 
-      if (normalizedItem?.part4?.questions && Array.isArray(normalizedItem.part4.questions)) {
-        normalizedItem.part4.questions.forEach((eq: any) => {
-          if (isAnswerWithDiagram(eq, subject) && (!eq.answerImageSvg || !eq.answerImageSvg.includes('<svg'))) {
-            eq.answerImageSvg = generateSvgForQuestion(
-              `${eq.questionText || ''} ${eq.detailedSolution || ''} ${(eq.guideSteps || []).map((s: any) => s.stepText).join(' ')}`,
-              eq.answerImageDescription || eq.imageDescription || '',
-              subject,
-              grade
-            );
-            eq.answerImageDescription = eq.answerImageDescription || `Hình vẽ đáp án Câu ${eq.questionNumber}`;
-          }
-        });
-      }
       return sanitizeExamObject(normalizedItem);
     });
 
@@ -1638,8 +1739,8 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
     };
 
     const repairedExams = await Promise.all(
-      finalExams.map((ex: any) =>
-        repairExamDiagramsUsingCaller(
+      finalExams.map(async (ex: any) => {
+        const rep = await repairExamDiagramsUsingCaller(
           ex,
           subject,
           grade,
@@ -1654,8 +1755,9 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
             return safeParseAiJson(r.text, []);
           },
           rasterImgFn
-        )
-      )
+        );
+        return sanitizeExamObject(fillMissingAnswerDiagramsOnExam(rep, subject, grade));
+      })
     );
 
     return res.json({
@@ -2059,14 +2161,14 @@ ${buildStrictCurriculumLockInstruction(plan.titleInfo.subject || '', plan.titleI
    - Khi câu hỏi yêu cầu quan sát hình vẽ, đồ thị hàm số, đồ thị quãng đường - thời gian (s-t), đồ thị v-t, sơ đồ mạch điện, hình chóp/lăng trụ/tam giác hình học, sơ đồ thí nghiệm hóa học/sinh học/vật lý ("Cho hình vẽ sau...", "Quan sát đồ thị hình bên...", "Cho sơ đồ mạch điện như hình...", "Cho hình chóp S.ABC đáy là...", "Hình vẽ sau mô tả..."):
      + BẮT BUỘC đặt hasImage: true.
      + imageDescription: Mô tả ngắn gọn hình vẽ (ví dụ: "Đồ thị quãng đường - thời gian của một vật chuyển động thẳng đều").
-     + imageSvg: BẮT BUỘC cung cấp mã SVG hoàn chỉnh, hợp lệ (<svg viewBox="0 0 400 240" xmlns="http://www.w3.org/2000/svg">...</svg>) vẽ chính xác hình dạng, đường nét, trục tọa độ Oxy, các điểm cực trị, đồ thị, dây nối, điện trở, khóa K, nguồn điện, góc, đỉnh A, B, C... với stroke nét vẽ rõ ràng, chữ và số trong thẻ <text font-family="Times New Roman"> rõ ràng sắc nét, nền trong suốt hoặc trắng (#ffffff).
+     + imageSvg: BẮT BUỘC cung cấp mã SVG hoàn chỉnh, hợp lệ (<svg width="420" height="250" viewBox="0 0 420 250" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">...</svg>) vẽ chính xác hình dạng, đường nét, trục tọa độ Oxy, các điểm cực trị, đồ thị, dây nối, điện trở, khóa K, nguồn điện, góc (°), đỉnh A, B, C... với stroke nét vẽ rõ ràng, chữ và số trong thẻ <text font-family="Times New Roman, serif"> (KHÔNG dùng thực thể HTML như &deg;/&nbsp;/&times; mà dùng trực tiếp Unicode ° × − ≤ ≥ Ω Δ; KHÔNG lồng nháy đơn trong font-family), nền trắng (#ffffff).
    - QUY TẮC BẮT BUỘC ĐỂ KHÔNG BỊ NGƯỢC HÌNH, NGƯỢC GIÁ TRỊ VÀ LỘN NGƯỢC CHỮ SỐ TRÊN ĐỒ THỊ:
      + TUYỆT ĐỐI KHÔNG dùng transform="scale(1, -1)" hay transform="scaleY(-1)" trên bất kỳ thẻ nào vì sẽ làm toàn bộ chữ và số BỊ LỘN NGƯỢC ĐẦU (UPSIDE DOWN) VÀ NGƯỢC GIÁ TRỊ!
      + Sử dụng hệ tọa độ SVG tự nhiên với gốc O(60, 200) ở góc dưới bên trái màn hình:
-       * Trục hoành (thời gian t hoặc biến x): vẽ đường thẳng từ (60, 200) sang phải đến (380, 200), mũi tên chỉ sang phải, nhãn "t (s)" hoặc "x" ở (385, 204). Các vạch chia và số (2, 4, 6, 8...) viết bằng thẻ <text x="..." y="218" text-anchor="middle" font-family="'Times New Roman', serif" font-size="13">2</text> bình thường, xuôi chiều từ trái qua phải (ví dụ: vạch 2 tại x=130, vạch 4 tại x=200, vạch 6 tại x=270, vạch 8 tại x=340).
+       * Trục hoành (thời gian t hoặc biến x): vẽ đường thẳng từ (60, 200) sang phải đến (380, 200), mũi tên chỉ sang phải, nhãn "t (s)" hoặc "x" ở (385, 204). Các vạch chia và số (2, 4, 6, 8...) viết bằng thẻ <text x="..." y="218" text-anchor="middle" font-family="Times New Roman, serif" font-size="13">2</text> bình thường, xuôi chiều từ trái qua phải (ví dụ: vạch 2 tại x=130, vạch 4 tại x=200, vạch 6 tại x=270, vạch 8 tại x=340).
        * Trục tung (quãng đường s, vận tốc v hoặc biến y): vẽ đường thẳng từ gốc (60, 200) thẳng lên trên đến (60, 20), mũi tên chỉ lên trên, nhãn "s (m)" hoặc "y" ở (45, 20).
        * CẢNH BÁO ĐẶC BIỆT VỀ GIÁ TRỊ TRỤC TUNG: Trong SVG, toạ độ y càng NHỎ thì càng ở TRÊN CAO. Do đó:
-         - Gốc O (giá trị 0): toạ độ y = 200 (ở dưới đáy) -> <text x="45" y="205" text-anchor="end" font-family="'Times New Roman', serif" font-size="13">0</text>
+         - Gốc O (giá trị 0): toạ độ y = 200 (ở dưới đáy) -> <text x="45" y="205" text-anchor="end" font-family="Times New Roman, serif" font-size="13">0</text>
          - Giá trị tăng dần 2, 4, 8: toạ độ y PHẢI GIẢM DẦN tương ứng 160, 120, 40! (Ví dụ: số 2 tại y=160; số 4 tại y=120; số 8 tại y=40).
          - TUYỆT ĐỐI KHÔNG ghi số 8 ở y=160 và số 2 ở y=40 -> SẼ BỊ NGƯỢC GIÁ TRỊ!
      + ĐẶC BIỆT: TÍNH CHÍNH XÁC TUYỆT ĐỐI CỦA GIAO ĐIỂM TỌA ĐỘ VÀ ĐƯỜNG ĐỒ THỊ:
@@ -2079,7 +2181,7 @@ ${buildStrictCurriculumLockInstruction(plan.titleInfo.subject || '', plan.titleI
            <path d="M 60 200 L 130 120 L 200 40 L 340 40" stroke="#2563eb" stroke-width="2.5" fill="none"/>
          - Chấm tròn điểm A mốc: <circle cx="130" cy="120" r="4.5" fill="#dc2626"/> và nhãn <text x="130" y="108" text-anchor="middle" font-weight="bold">A(2, 4)</text>.
          - TUYỆT ĐỐI KHÔNG vẽ đường đồ thị lệch khỏi giao điểm nét đứt hoặc không đi qua điểm (2, 4)! Toàn bộ đường nét, nét đứt gióng và điểm đánh dấu phải khớp khít từng pixel!
-       * Toàn bộ chữ và số đều thẳng đứng, xuôi mắt nhìn, font-family="'Times New Roman', serif", nền trắng.
+       * Toàn bộ chữ và số đều thẳng đứng, xuôi mắt nhìn, font-family="Times New Roman, serif", nền trắng.
 
 4. HƯỚNG DẪN CHẤM & THANG ĐIỂM PHẦN IV (TỰ LUẬN) - NỘI DUNG ĐÁP ÁN BẮT BUỘC LÀ LỜI GIẢI CHI TIẾT CỤ THỂ CHO MỖI CÂU HỎI:
    - detailedSolution và từng bước stepText trong guideSteps BẮT BUỘC phải là LỜI GIẢI CHI TIẾT CỤ THỂ của câu hỏi đó, TUYỆT ĐỐI KHÔNG VIẾT CHUNG CHUNG KIỂU HƯỚNG DẪN CHẤM NHƯ "Học sinh nêu đúng...", "Liệt kê đầy đủ 04 quy tắc an toàn chính xác", "Vẽ đúng hình chiếu được điểm tối đa":
@@ -2136,20 +2238,6 @@ Hãy biên soạn đề kiểm tra MÃ ĐỀ: ${code} kèm đáp án chi tiết 
       if (!hasSA) delete parsedExam.part3;
       if (!hasES) delete parsedExam.part4;
 
-      if (parsedExam.part4?.questions && Array.isArray(parsedExam.part4.questions)) {
-        parsedExam.part4.questions.forEach((eq: any) => {
-          if (isAnswerWithDiagram(eq, parsedExam.subject) && (!eq.answerImageSvg || !eq.answerImageSvg.includes('<svg'))) {
-            eq.answerImageSvg = generateSvgForQuestion(
-              `${eq.questionText || ''} ${eq.detailedSolution || ''} ${(eq.guideSteps || []).map((s: any) => s.stepText).join(' ')}`,
-              eq.answerImageDescription || eq.imageDescription || '',
-              parsedExam.subject,
-              parsedExam.grade
-            );
-            eq.answerImageDescription = eq.answerImageDescription || `Hình vẽ đáp án Câu ${eq.questionNumber}`;
-          }
-        });
-      }
-
       return sanitizeExamObject(parsedExam);
     });
 
@@ -2159,8 +2247,8 @@ Hãy biên soạn đề kiểm tra MÃ ĐỀ: ${code} kèm đáp án chi tiết 
       return r.ok ? r.dataUrl || null : null;
     };
     const repairedExams = await Promise.all(
-      exams.map((ex: any) =>
-        repairExamDiagramsUsingCaller(
+      exams.map(async (ex: any) => {
+        const rep = await repairExamDiagramsUsingCaller(
           ex,
           plan.titleInfo.subject || '',
           plan.titleInfo.grade || '',
@@ -2175,8 +2263,11 @@ Hãy biên soạn đề kiểm tra MÃ ĐỀ: ${code} kèm đáp án chi tiết 
             return safeParseAiJson(r.text, []);
           },
           rasterImgFn
-        )
-      )
+        );
+        return sanitizeExamObject(
+          fillMissingAnswerDiagramsOnExam(rep, plan.titleInfo.subject || '', plan.titleInfo.grade || '')
+        );
+      })
     );
 
     return res.json({
@@ -2209,7 +2300,7 @@ QUY TẮC BẮT BUỘC CHO MÃ SVG:
 2. Cấu trúc SVG:
    - Thẻ <svg> phải có thuộc tính rõ ràng: width="420" height="250" viewBox="0 0 420 250" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff".
    - Tất cả màu sắc nền là #ffffff (trắng tinh).
-   - Font chữ chuẩn mực giáo khoa: font-family="'Times New Roman', 'Tinos', serif".
+   - Font chữ chuẩn mực giáo khoa: font-family="Times New Roman, Tinos, serif" (KHÔNG lồng nháy đơn bên trong nháy kép; KHÔNG dùng thực thể HTML &deg;/&times;/&nbsp; mà viết thẳng Unicode ° × − ≤ ≥ Ω Δ).
    - Dùng thuộc tính trực tiếp (presentation attributes: stroke, stroke-width, fill, text-anchor...) trên từng thẻ, KHÔNG dùng thẻ <style> chứa class CSS để tương thích hoàn hảo khi xuất file Word.
 3. Độ chính xác toán học & khoa học:
    - Với đồ thị toạ độ: Các điểm toạ độ và đường đồ thị PHẢI đi qua CHÍNH XÁC giao điểm yêu cầu (ví dụ: điểm (2, 4), (4, 8)...). Các đường gióng nét đứt (stroke-dasharray="4,4") phải nối chính xác từ trục tới điểm đó.
@@ -2391,10 +2482,10 @@ CÁC NGUYÊN TẮC BẮT BUỘC TUÂN THỦ:
      * "Vận dụng cao giải quyết tình huống thực tiễn về: ..."
      Không cần ghi những câu dẫn đó mà GHI LUÔN TRỰC TIẾP các yêu cầu cần đạt cụ thể phù hợp với nội dung đơn vị kiến thức và chủ đề!
    - Cột "Yêu cầu cần đạt" (learningObjectives): BẮT BUỘC PHẢI CÓ ĐẦY ĐỦ NỘI DUNG CHO CẢ 4 MỨC ĐỘ NHẬN THỨC:
-     * recognition (Nhận biết): ghi trực tiếp yêu cầu cần đạt cụ thể bằng gạch đầu dòng '- Nêu được... / Phát biểu được... / Nhận biết được...'
-     * comprehension (Thông hiểu): ghi trực tiếp yêu cầu cần đạt cụ thể bằng gạch đầu dòng '- Giải thích được... / Phân biệt được... / So sánh được... / Mô tả được...'
-     * application (Vận dụng): ghi trực tiếp yêu cầu cần đạt cụ thể bằng gạch đầu dòng '- Vận dụng được... / Tính toán được... / Thực hiện được...'
-     * advanced (Vận dụng cao): ghi trực tiếp yêu cầu cần đạt cụ thể bằng gạch đầu dòng '- Giải quyết được bài toán tổng hợp... / Thiết kế phương án... / Đề xuất biện pháp...'
+     * recognition (Nhận biết): ghi trực tiếp yêu cầu cần đạt cụ thể bằng gạch đầu dòng '- Nêu được... / Kể tên được... / Nhận biết được...' (dùng ngôn ngữ phổ thông dễ hiểu, cấm văn phong hàn lâm hay nhầm môn/lớp)
+     * comprehension (Thông hiểu): ghi trực tiếp yêu cầu cần đạt cụ thể bằng gạch đầu dòng '- Giải thích được... / Phân biệt được... / So sánh được... / Trình bày được...'
+     * application (Vận dụng): ghi trực tiếp yêu cầu cần đạt cụ thể bằng gạch đầu dòng '- Vận dụng được... / Tính được... / Thực hiện được...'
+     * advanced (Vận dụng cao): ghi trực tiếp yêu cầu cần đạt cụ thể vừa sức khối lớp bằng gạch đầu dòng '- Vận dụng linh hoạt kiến thức để giải quyết tình huống thực tế mới... / Đề xuất cách làm, giải pháp phù hợp...'
      TUYỆT ĐỐI KHÔNG ĐƯỢC ĐỂ TRỐNG BẤT KỲ MỨC ĐỘ NÀO (đặc biệt khi "Số câu hỏi theo mức độ nhận thức" có câu hỏi ở mức Thông hiểu, Vận dụng, Vận dụng cao thì phần "Yêu cầu cần đạt" BẮT BUỘC phải có đầy đủ nội dung các mức độ đó!).
    - Mỗi yêu cầu cần đạt phải xuống dòng bằng dấu gạch đầu dòng '- '. TUYỆT ĐỐI KHÔNG GHI CÁC MÃ THAM CHIẾU CHƯƠNG TRÌNH như (8.1.1.1e; 8.1.1.1f), (8.1.1.3a; 8.1.1.3b), [8.1.2a]... Chỉ ghi rõ nội dung kiến thức, kĩ năng.
    - Cột "Mã câu hỏi" (questionCodes): Điền ĐÚNG VÀ ĐỦ mã câu hỏi theo đúng số lượng câu hỏi trong ma trận (ví dụ: nếu mức Nhận biết có 2 câu TN thì ghi "C1, C2" - đủ 2 mã cho 2 câu, nếu 1 câu TL thì ghi "C29"). Tuyệt đối không để trống hoặc ghi thiếu mã câu.${examPaperRule}
@@ -2715,20 +2806,6 @@ ${topicsPrompt}
         }
       );
 
-      if (Array.isArray(parsedData.examPaper?.essayQuestions)) {
-        parsedData.examPaper.essayQuestions.forEach((eq: any) => {
-          if (isAnswerWithDiagram(eq, subject) && (!eq.answerImageSvg || !eq.answerImageSvg.includes('<svg'))) {
-            eq.answerImageSvg = generateSvgForQuestion(
-              `${eq.questionText || ''} ${eq.detailedSolution || ''} ${(eq.guideSteps || []).map((s: any) => s.stepText).join(' ')}`,
-              eq.answerImageDescription || eq.imageDescription || '',
-              subject,
-              grade
-            );
-            eq.answerImageDescription = eq.answerImageDescription || `Hình vẽ đáp án Câu ${eq.questionNumber}`;
-          }
-        });
-      }
-
       parsedData.examPaper = await repairExamDiagramsUsingCaller(
         parsedData.examPaper,
         subject || '',
@@ -2748,7 +2825,9 @@ ${topicsPrompt}
           return r.ok ? r.dataUrl || null : null;
         }
       );
-      parsedData.examPaper = sanitizeExamObject(parsedData.examPaper);
+      parsedData.examPaper = sanitizeExamObject(
+        fillMissingAnswerDiagramsOnExam(parsedData.examPaper, subject || '', grade || '')
+      );
     } else {
       parsedData.examPaper = {
         title: parsedData.titleInfo?.examTitle || examType || 'ĐỀ KIỂM TRA ĐỊNH KÌ',
@@ -2962,20 +3041,6 @@ LƯU Ý BẮT BUỘC:
       titleInfo
     );
 
-    if (Array.isArray(parsedData.essayQuestions)) {
-      parsedData.essayQuestions.forEach((eq: any) => {
-        if (isAnswerWithDiagram(eq, titleInfo?.subject) && (!eq.answerImageSvg || !eq.answerImageSvg.includes('<svg'))) {
-          eq.answerImageSvg = generateSvgForQuestion(
-            `${eq.questionText || ''} ${eq.detailedSolution || ''} ${(eq.guideSteps || []).map((s: any) => s.stepText).join(' ')}`,
-            eq.answerImageDescription || eq.imageDescription || '',
-            titleInfo?.subject || 'Khoa học tự nhiên',
-            titleInfo?.grade || '7'
-          );
-          eq.answerImageDescription = eq.answerImageDescription || `Hình vẽ đáp án Câu ${eq.questionNumber}`;
-        }
-      });
-    }
-
     const repairedPaper = await repairExamDiagramsUsingCaller(
       parsedData,
       titleInfo?.subject || 'Khoa học tự nhiên',
@@ -2994,6 +3059,11 @@ LƯU Ý BẮT BUỘC:
         const r = await generateGoogleEducationalImage(ai, opts);
         return r.ok ? r.dataUrl || null : null;
       }
+    );
+    fillMissingAnswerDiagramsOnExam(
+      repairedPaper,
+      titleInfo?.subject || 'Khoa học tự nhiên',
+      titleInfo?.grade || '7'
     );
 
     return res.json({
@@ -3300,28 +3370,31 @@ app.post('/api/generate-exam-from-uploaded-matrix', async (req, res) => {
         });
 
         const parsed = safeParseAiJson(response.text, {});
-        const finalized = finalizeGeneratedMatrixExam(parsed, analysis, config, code);
+        const finalized = finalizeGeneratedMatrixExam(parsed, analysis, config, code, {
+          skipAnswerSvgFallback: config?.generateDiagrams !== false,
+        });
         if (config?.generateDiagrams !== false) {
+          const repaired = await repairExamDiagramsUsingCaller(
+            finalized,
+            config?.subject || '',
+            config?.grade || '',
+            async (opts) => {
+              const r = await callGeminiWithFallback(ai, {
+                systemInstruction: opts.systemInstruction,
+                contents: opts.contents,
+                responseMimeType: 'application/json',
+                responseSchema: opts.responseSchema,
+                preferredModel: 'gemini-3.1-pro-preview',
+              });
+              return safeParseAiJson(r.text, []);
+            },
+            async (opts) => {
+              const r = await generateGoogleEducationalImage(ai, opts);
+              return r.ok ? r.dataUrl || null : null;
+            }
+          );
           return sanitizeExamObject(
-            await repairExamDiagramsUsingCaller(
-              finalized,
-              config?.subject || '',
-              config?.grade || '',
-              async (opts) => {
-                const r = await callGeminiWithFallback(ai, {
-                  systemInstruction: opts.systemInstruction,
-                  contents: opts.contents,
-                  responseMimeType: 'application/json',
-                  responseSchema: opts.responseSchema,
-                  preferredModel: 'gemini-3.1-pro-preview',
-                });
-                return safeParseAiJson(r.text, []);
-              },
-              async (opts) => {
-                const r = await generateGoogleEducationalImage(ai, opts);
-                return r.ok ? r.dataUrl || null : null;
-              }
-            )
+            fillMissingAnswerDiagramsOnExam(repaired, config?.subject || '', config?.grade || '')
           );
         }
         return finalized;

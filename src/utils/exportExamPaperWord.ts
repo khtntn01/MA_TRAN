@@ -17,7 +17,7 @@ import {
 } from 'docx';
 import { saveAs } from 'file-saver';
 import { GeneratedExamPaper, FullExamPlan } from '../types';
-import { sanitizeAndFixSvg, fixVietnameseText, generateSvgForQuestion, isQuestionWithDiagram, isAnswerWithDiagram } from './vietnameseHelper';
+import { sanitizeAndFixSvg, serializeSvgForXml, fixVietnameseText, generateSvgForQuestion, isQuestionWithDiagram, isAnswerWithDiagram } from './vietnameseHelper';
 import { buildMatrixAndSpecParagraphs } from './exportWord';
 
 /**
@@ -172,6 +172,24 @@ function createFallbackDiagramPng(
  */
 const EMPTY_PNG = { data: new Uint8Array(0), width: 0, height: 0 };
 
+function decodeDataUrlText(dataUrl: string): string {
+  try {
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx === -1) return '';
+    const meta = dataUrl.slice(0, commaIdx).toLowerCase();
+    const body = dataUrl.slice(commaIdx + 1);
+    if (meta.includes(';base64')) {
+      const bin = atob(body);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new TextDecoder('utf-8').decode(bytes);
+    }
+    return decodeURIComponent(body);
+  } catch {
+    return '';
+  }
+}
+
 export async function svgToPngBuffer(
   svgStr: string,
   maxWidth = 420,
@@ -182,7 +200,7 @@ export async function svgToPngBuffer(
     return EMPTY_PNG;
   }
 
-  const fixedSvg = sanitizeAndFixSvg(svgStr);
+  const fixedSvg = serializeSvgForXml(svgStr) || sanitizeAndFixSvg(svgStr);
   if (!fixedSvg || fixedSvg.trim().length < 20) {
     return EMPTY_PNG;
   }
@@ -190,13 +208,13 @@ export async function svgToPngBuffer(
   return new Promise((resolve) => {
     let resolved = false;
 
-    // Safety timeout: tối đa 2.5s để bảo đảm không bị treo tải file
+    // Safety timeout: tối đa 3.5s để bảo đảm hoàn tất chuyển đổi SVG -> PNG
     const timer = setTimeout(() => {
       if (!resolved) {
         resolved = true;
         resolve(EMPTY_PNG);
       }
-    }, 2500);
+    }, 3500);
 
     try {
       const clean = fixedSvg;
@@ -260,18 +278,17 @@ export async function svgToPngBuffer(
         }
       };
 
-      // Cách 1: Dùng data URI với UTF-8 encodeURIComponent
-      const dataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(clean)}`;
-      const img = new Image();
-
-      img.onload = () => {
-        renderImageOnCanvas(img);
+      const finishFail = () => {
+        if (!resolved) {
+          resolved = true;
+          clearTimeout(timer);
+          resolve(EMPTY_PNG);
+        }
       };
 
-      img.onerror = () => {
-        // Cách 2: Nếu Data URI bị giới hạn, thử dùng Blob URL
+      const tryBlobLoad = (svgContent: string, onFail: () => void) => {
         try {
-          const blob = new Blob([clean], { type: 'image/svg+xml;charset=utf-8' });
+          const blob = new Blob([svgContent], { type: 'image/svg+xml;charset=utf-8' });
           const blobUrl = URL.createObjectURL(blob);
           const backupImg = new Image();
           backupImg.onload = () => {
@@ -280,20 +297,31 @@ export async function svgToPngBuffer(
           };
           backupImg.onerror = () => {
             URL.revokeObjectURL(blobUrl);
-            if (!resolved) {
-              resolved = true;
-              clearTimeout(timer);
-              resolve(EMPTY_PNG);
-            }
+            onFail();
           };
           backupImg.src = blobUrl;
         } catch {
-          if (!resolved) {
-            resolved = true;
-            clearTimeout(timer);
-            resolve(EMPTY_PNG);
-          }
+          onFail();
         }
+      };
+
+      // Cách 1: Dùng data URI với SVG đã chuẩn hóa XML strict -> Cách 2: Blob URL -> Cách 3: Gỡ <style> phòng lỗi CSS trong XML
+      const dataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(clean)}`;
+      const img = new Image();
+
+      img.onload = () => {
+        renderImageOnCanvas(img);
+      };
+
+      img.onerror = () => {
+        tryBlobLoad(clean, () => {
+          const strippedStyle = clean.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+          if (strippedStyle !== clean) {
+            tryBlobLoad(strippedStyle, finishFail);
+          } else {
+            finishFail();
+          }
+        });
       };
 
       img.src = dataUri;
@@ -309,6 +337,7 @@ export async function svgToPngBuffer(
 
 /**
  * Tải ảnh URL (ví dụ Wikimedia Commons / Data URL) và chuyển thành PNG Uint8Array để nhúng vào Word.
+ * Tự động chuyển đổi URL ảnh SVG qua svgToPngBuffer và dùng proxy backend nếu trình duyệt bị chặn CORS.
  */
 export async function imageUrlToPngBuffer(
   url: string,
@@ -318,34 +347,30 @@ export async function imageUrlToPngBuffer(
   const cleanUrl = (url || '').trim();
   if (!cleanUrl) return null;
 
-  let objectUrl: string | null = null;
-  try {
-    let srcToLoad = cleanUrl;
-    if (!cleanUrl.startsWith('data:')) {
-      try {
-        const resp = await fetch(cleanUrl);
-        if (resp.ok) {
-          const blob = await resp.blob();
-          objectUrl = URL.createObjectURL(blob);
-          srcToLoad = objectUrl;
-        }
-      } catch {
-        // Fallback sang tải trực tiếp qua Image crossOrigin bên dưới
-      }
+  // Nếu là Data URI dạng SVG -> render trực tiếp qua bộ xử lý XML SVG an toàn
+  if (/^data:image\/svg\+xml/i.test(cleanUrl)) {
+    const decodedSvg = decodeDataUrlText(cleanUrl);
+    if (decodedSvg && decodedSvg.includes('<svg')) {
+      const svgPng = await svgToPngBuffer(decodedSvg, maxWidth);
+      if (svgPng.data.length > 0) return svgPng;
     }
+    return null;
+  }
 
-    return await new Promise((resolve) => {
+  const loadViaImageSrc = (src: string, useCrossOrigin: boolean): Promise<{ data: Uint8Array; width: number; height: number } | null> =>
+    new Promise((resolve) => {
       let done = false;
       const timer = setTimeout(() => {
         if (!done) {
           done = true;
-          if (objectUrl) URL.revokeObjectURL(objectUrl);
           resolve(null);
         }
       }, 6000);
 
       const img = new Image();
-      img.crossOrigin = 'anonymous';
+      if (useCrossOrigin) {
+        img.crossOrigin = 'anonymous';
+      }
       img.onload = () => {
         if (done) return;
         done = true;
@@ -361,7 +386,6 @@ export async function imageUrlToPngBuffer(
           canvas.height = targetH * scale;
           const ctx = canvas.getContext('2d');
           if (!ctx) {
-            if (objectUrl) URL.revokeObjectURL(objectUrl);
             resolve(null);
             return;
           }
@@ -369,7 +393,6 @@ export async function imageUrlToPngBuffer(
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
           const base64Data = canvas.toDataURL('image/png').split(',')[1];
-          if (objectUrl) URL.revokeObjectURL(objectUrl);
           if (!base64Data) {
             resolve(null);
             return;
@@ -381,7 +404,6 @@ export async function imageUrlToPngBuffer(
           }
           resolve({ data: bytes, width: targetW, height: targetH });
         } catch {
-          if (objectUrl) URL.revokeObjectURL(objectUrl);
           resolve(null);
         }
       };
@@ -389,14 +411,66 @@ export async function imageUrlToPngBuffer(
         if (!done) {
           done = true;
           clearTimeout(timer);
-          if (objectUrl) URL.revokeObjectURL(objectUrl);
           resolve(null);
         }
       };
-      img.src = srcToLoad;
+      img.src = src;
     });
+
+  try {
+    if (cleanUrl.startsWith('data:')) {
+      return await loadViaImageSrc(cleanUrl, false);
+    }
+
+    // 1. Thử fetch trực tiếp từ trình duyệt
+    try {
+      const resp = await fetch(cleanUrl);
+      if (resp.ok) {
+        const ctype = (resp.headers.get('content-type') || '').toLowerCase();
+        if (ctype.includes('svg') || /\.svg(?:\?|$)/i.test(cleanUrl)) {
+          const svgText = await resp.text();
+          if (svgText.includes('<svg')) {
+            const svgPng = await svgToPngBuffer(svgText, maxWidth);
+            if (svgPng.data.length > 0) return svgPng;
+          }
+        } else {
+          const blob = await resp.blob();
+          const objectUrl = URL.createObjectURL(blob);
+          const resImg = await loadViaImageSrc(objectUrl, false);
+          URL.revokeObjectURL(objectUrl);
+          if (resImg) return resImg;
+        }
+      }
+    } catch {
+      // Fallback sang proxy hoặc tải ảnh crossOrigin bên dưới
+    }
+
+    // 2. Thử tải qua proxy backend để vượt CORS của host ảnh ngoài
+    if (/^https?:\/\//i.test(cleanUrl)) {
+      try {
+        const proxyResp = await fetch(`/api/proxy-image-base64?url=${encodeURIComponent(cleanUrl)}`);
+        if (proxyResp.ok) {
+          const proxyJson = await proxyResp.json();
+          const dataUrl = String(proxyJson?.dataUrl || '');
+          if (dataUrl.startsWith('data:image/svg+xml')) {
+            const svgText = decodeDataUrlText(dataUrl);
+            if (svgText.includes('<svg')) {
+              const svgPng = await svgToPngBuffer(svgText, maxWidth);
+              if (svgPng.data.length > 0) return svgPng;
+            }
+          } else if (dataUrl.startsWith('data:image/')) {
+            const resImg = await loadViaImageSrc(dataUrl, false);
+            if (resImg) return resImg;
+          }
+        }
+      } catch {
+        // Bỏ qua nếu chạy môi trường static thuần không có backend proxy
+      }
+    }
+
+    // 3. Thử lần cuối với Image crossOrigin='anonymous'
+    return await loadViaImageSrc(cleanUrl, true);
   } catch {
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
     return null;
   }
 }
@@ -721,6 +795,7 @@ export async function exportExamPaperToWord(rawExam: GeneratedExamPaper, plan?: 
     imageDescription?: string;
     questionText?: string;
     contextText?: string;
+    items?: Array<{ label?: string; text?: string }>;
   }): boolean => {
     return isQuestionWithDiagram(q, exam.subject);
   };

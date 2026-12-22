@@ -1317,6 +1317,7 @@ export const TraditionalExamPaperView: React.FC<TraditionalExamPaperViewProps> =
                                       questionNumber: q.questionNumber,
                                       questionText: `Đáp án Câu ${q.questionNumber}: ${q.questionText}`,
                                       imageSvg: q.answerImageSvg || cleanAnsSvg,
+                                      imageUrl: q.answerImageUrl || '',
                                       imageDescription: q.answerImageDescription || ansCaption,
                                     })
                                   }

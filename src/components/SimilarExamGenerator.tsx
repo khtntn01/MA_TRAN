@@ -600,6 +600,11 @@ export const SimilarExamGenerator: React.FC<SimilarExamGeneratorProps> = ({ onBa
       applyUpdate(targetExam.part2.questions[questionIndex]);
     } else if (partKey === 'part3' && targetExam.part3?.questions[questionIndex]) {
       applyUpdate(targetExam.part3.questions[questionIndex]);
+    } else if (partKey === 'part4-answer' && targetExam.part4?.questions[questionIndex]) {
+      const targetQ = targetExam.part4.questions[questionIndex];
+      targetQ.answerImageSvg = hasSvg ? newSvg : '';
+      targetQ.answerImageUrl = hasWebUrl ? newImageUrl!.trim() : '';
+      targetQ.answerImageDescription = isPresent ? newCaption : '';
     } else if (partKey === 'part4' && targetExam.part4?.questions[questionIndex]) {
       applyUpdate(targetExam.part4.questions[questionIndex]);
     }
@@ -1701,6 +1706,24 @@ export const SimilarExamGenerator: React.FC<SimilarExamGeneratorProps> = ({ onBa
                                               <div className="text-[11px] font-normal text-slate-500">
                                                 ({q.points}đ)
                                               </div>
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setEditingDiagram({
+                                                    partKey: 'part4-answer',
+                                                    questionIndex: idx,
+                                                    questionNumber: q.questionNumber || idx + 1,
+                                                    svg: q.answerImageSvg || cleanAnsSvg,
+                                                    imageUrl: q.answerImageUrl || '',
+                                                    caption: q.answerImageDescription || ansCaption,
+                                                    text: `Đáp án Câu ${q.questionNumber || idx + 1}: ${q.questionText}`,
+                                                  })
+                                                }
+                                                className="mt-1.5 print:hidden inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold text-blue-700 bg-white hover:bg-blue-50 border border-blue-200 cursor-pointer"
+                                                title="Chỉnh sửa hoặc vẽ thêm hình minh họa cho phần đáp án"
+                                              >
+                                                {hasAnsDiag ? 'Sửa hình' : '+ Hình ĐA'}
+                                              </button>
                                             </td>
                                           )}
                                           <td className="p-2 text-slate-800 border-r border-slate-300 whitespace-pre-line align-top">
