@@ -241,6 +241,39 @@ export async function callLicenseAppsScriptDirect(
 }
 
 /**
+ * Gọi API backend Node/Windows nếu server hiện tại đã hỗ trợ tuyến /api/license/*;
+ * trả về handled=false khi chạy Web tĩnh hoặc backend cũ (404/non-JSON) để fallback gọi trực tiếp Apps Script.
+ */
+export async function postBackendLicenseApi(
+  endpoint: '/api/license/ping' | '/api/license/activate' | '/api/license/verify',
+  body: Record<string, unknown>,
+  baseUrl = ''
+): Promise<{ handled: boolean; ok: boolean; payload: any }> {
+  try {
+    const target = baseUrl ? `${baseUrl.replace(/\/+$/, '')}${endpoint}` : endpoint;
+    const resp = await fetch(target, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const isMissingApi =
+      resp.status === 404 || resp.status === 405 || resp.status === 501 || resp.status === 502;
+    const ctype = resp.headers.get('content-type') || '';
+    if (isMissingApi || !ctype.includes('application/json')) {
+      return { handled: false, ok: false, payload: null };
+    }
+    const payload = await resp.json();
+    const errText = String(payload?.error || '');
+    if (errText.includes('Không tìm thấy đường dẫn API')) {
+      return { handled: false, ok: false, payload: null };
+    }
+    return { handled: true, ok: resp.ok, payload };
+  } catch {
+    return { handled: false, ok: false, payload: null };
+  }
+}
+
+/**
  * Mã Google Apps Script hoàn chỉnh (Code.gs) dành cho Google Sheet:
  * "QUẢN LÝ BẢN QUYỀN BHT MATRIX" (Tab "DanhSachKey", 10 cột chuẩn).
  */
