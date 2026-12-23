@@ -1,5 +1,5 @@
-export const APP_VERSION = '1.2.3';
-export const APP_RELEASE_DATE = '2026-12-22';
+export const APP_VERSION = '1.2.4';
+export const APP_RELEASE_DATE = '2026-12-23';
 export const APP_BUILD_NAME = 'BHT MATRIX • Phiên bản GDPT 2018 • Web & Windows';
 
 /**
@@ -10,6 +10,7 @@ export const APP_BUILD_NAME = 'BHT MATRIX • Phiên bản GDPT 2018 • Web & W
 export const DEFAULT_GITHUB_REPO = 'khtntn01/MA_TRAN';
 
 export const APP_CHANGELOG: string[] = [
+  'Bổ sung hệ thống Quản lý & Kích hoạt Bản quyền kết nối trực tiếp Google Sheet QUẢN LÝ BẢN QUYỀN BHT MATRIX (nhận diện HWID, xem & sao chép mã Apps Script ngay trong Menu 6).',
   'Chuẩn hóa Bản đặc tả CT GDPT 2018 đúng từng môn học, khối lớp (Công nghệ 6–8, Tin học 6–9, Toán, KHTN...) và bỏ từ ngữ hàn lâm.',
   'Khắc phục triệt để lỗi xuất file Word (.docx) bị mất hình vẽ SVG hoặc ảnh web ngoài (chuẩn hóa XML SVG và bổ sung proxy tải ảnh).',
   'Nâng cao độ chính xác của hình vẽ đề bài (đồ thị s-t, quang học, mạch điện, lực, hóa học, bảng biến thiên) khớp 100% số liệu đề.',

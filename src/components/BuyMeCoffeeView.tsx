@@ -19,6 +19,15 @@ import {
   Upload,
   ExternalLink,
   Settings2,
+  KeyRound,
+  Cpu,
+  Eye,
+  EyeOff,
+  FileSpreadsheet,
+  ChevronDown,
+  ChevronUp,
+  Link2,
+  Trash2,
 } from 'lucide-react';
 import coffeeQrImg from '../assets/coffee-qr.jpg';
 import { AppMode } from '../types';
@@ -32,6 +41,24 @@ import {
   normalizeRemoteManifest,
   parseGitHubRepoSlug,
 } from '../version';
+import {
+  DEFAULT_LICENSE_SCRIPT_URL,
+  GOOGLE_SHEET_APPS_SCRIPT_CODE,
+  LICENSE_MENU_TITLE,
+  LICENSE_SHEET_COLUMNS,
+  LICENSE_SHEET_NAME,
+  LICENSE_TAB_NAME,
+  LicenseInfo,
+  callLicenseAppsScriptDirect,
+  clearSavedLicenseInfo,
+  getOrCreateClientHwid,
+  getSavedLicenseScriptUrl,
+  loadSavedLicenseInfo,
+  maskLicenseKey,
+  normalizeAppsScriptUrl,
+  saveLicenseInfo,
+  saveLicenseScriptUrl,
+} from '../utils/licenseManager';
 
 interface BuyMeCoffeeViewProps {
   onNavigateMode?: (mode: AppMode, hash: string) => void;
@@ -57,7 +84,7 @@ const BANK_NAME = 'BIDV - PGD Sông Công';
 const TRANSFER_NOTE = 'Moi Bui Hoang Thuan tac gia phan mem tao ma tran va bang dac ta de kiem tra ly cafe';
 
 export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({ onNavigateMode }) => {
-  const [copiedField, setCopiedField] = useState<'stk' | 'note' | null>(null);
+  const [copiedField, setCopiedField] = useState<'stk' | 'note' | 'hwid' | 'sheetName' | 'appsScript' | null>(null);
   const [manifestUrl, setManifestUrl] = useState<string>(() => {
     if (typeof window !== 'undefined') {
       return localStorage.getItem(UPDATE_MANIFEST_STORAGE_KEY) || DEFAULT_GITHUB_REPO || '';
@@ -73,6 +100,18 @@ export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({ onNavigateMode
     notes: APP_CHANGELOG,
   });
   const zipInputRef = useRef<HTMLInputElement | null>(null);
+
+  // License & Google Sheet management state
+  const [licenseInfo, setLicenseInfo] = useState<LicenseInfo>(() => loadSavedLicenseInfo());
+  const [licenseKeyInput, setLicenseKeyInput] = useState<string>('');
+  const [licenseScriptUrl, setLicenseScriptUrl] = useState<string>(() => getSavedLicenseScriptUrl());
+  const [showLicenseSettings, setShowLicenseSettings] = useState<boolean>(false);
+  const [showFullLicenseKey, setShowFullLicenseKey] = useState<boolean>(false);
+  const [isActivatingLicense, setIsActivatingLicense] = useState<boolean>(false);
+  const [isVerifyingLicense, setIsVerifyingLicense] = useState<boolean>(false);
+  const [isTestingScript, setIsTestingScript] = useState<boolean>(false);
+  const [licenseFeedback, setLicenseFeedback] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
+  const [showAppsScriptCode, setShowAppsScriptCode] = useState<boolean>(true);
 
   useEffect(() => {
     // Tải cấu hình phiên bản thực tế từ backend (nếu đang chạy server Node)
@@ -92,6 +131,37 @@ export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({ onNavigateMode
       })
       .catch(() => {
         // Chạy ở chế độ Web tĩnh hoặc Windows standalone HttpListener
+      });
+
+    // Tải HWID chuẩn từ backend Windows / Node nếu có, fallback HWID trình duyệt nếu chạy web tĩnh
+    fetch('/api/license/status')
+      .then((res) => {
+        const ctype = res.headers.get('content-type') || '';
+        return res.ok && ctype.includes('application/json') ? res.json() : null;
+      })
+      .then((data) => {
+        if (!data?.success) return;
+        const localSaved = loadSavedLicenseInfo();
+        const serverLic = data.license as LicenseInfo | undefined;
+        const effectiveHwid = data.hwid || localSaved.hwid || getOrCreateClientHwid();
+        if (serverLic?.licenseKey) {
+          const merged: LicenseInfo = { ...serverLic, hwid: effectiveHwid };
+          setLicenseInfo(merged);
+          saveLicenseInfo(merged);
+        } else {
+          setLicenseInfo((prev) => {
+            const next = { ...prev, hwid: effectiveHwid };
+            saveLicenseInfo(next);
+            return next;
+          });
+        }
+        if (data.scriptUrl && !getSavedLicenseScriptUrl()) {
+          setLicenseScriptUrl(data.scriptUrl);
+          saveLicenseScriptUrl(data.scriptUrl);
+        }
+      })
+      .catch(() => {
+        // Static web hosting fallback
       });
   }, []);
 
@@ -368,7 +438,7 @@ export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({ onNavigateMode
     }
   };
 
-  const handleCopy = async (text: string, field: 'stk' | 'note') => {
+  const handleCopy = async (text: string, field: 'stk' | 'note' | 'hwid' | 'sheetName' | 'appsScript') => {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedField(field);
@@ -383,6 +453,233 @@ export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({ onNavigateMode
       setCopiedField(field);
       setTimeout(() => setCopiedField(null), 2500);
     }
+  };
+
+  const handleTestLicenseScript = async () => {
+    const cleanUrl = normalizeAppsScriptUrl(licenseScriptUrl || DEFAULT_LICENSE_SCRIPT_URL);
+    if (!cleanUrl) {
+      setLicenseFeedback({
+        type: 'error',
+        text: 'Vui lòng dán URL Web App (/exec) từ Google Apps Script của bảng QUẢN LÝ BẢN QUYỀN BHT MATRIX.',
+      });
+      return;
+    }
+    saveLicenseScriptUrl(cleanUrl);
+    setLicenseScriptUrl(cleanUrl);
+    setIsTestingScript(true);
+    setLicenseFeedback(null);
+    try {
+      // Thử qua backend Node trước, fallback trực tiếp trình duyệt nếu chạy Web tĩnh
+      try {
+        const resp = await fetch('/api/license/ping', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scriptUrl: cleanUrl }),
+        });
+        const ctype = resp.headers.get('content-type') || '';
+        if (ctype.includes('application/json')) {
+          const payload = await resp.json();
+          if (!resp.ok) throw new Error(payload?.error || 'Không kết nối được tới Google Sheet.');
+          setLicenseFeedback({
+            type: 'success',
+            text: `${payload.data?.message || 'Kết nối thành công!'} (Đang có ${payload.data?.totalKeys ?? 0} Key trong ${LICENSE_TAB_NAME}).`,
+          });
+          return;
+        }
+      } catch (backendErr: any) {
+        if (backendErr?.message && !String(backendErr.message).includes('JSON')) {
+          throw backendErr;
+        }
+      }
+
+      const directRes = await callLicenseAppsScriptDirect(cleanUrl, { action: 'ping' });
+      if (!directRes?.ok) {
+        throw new Error(directRes?.message || 'Google Sheet chưa phản hồi hợp lệ.');
+      }
+      setLicenseFeedback({
+        type: 'success',
+        text: `${directRes.message || 'Kết nối thành công!'} (Đang có ${directRes.totalKeys ?? 0} Key trong ${LICENSE_TAB_NAME}).`,
+      });
+    } catch (err: any) {
+      setLicenseFeedback({
+        type: 'error',
+        text: err?.message || 'Không thể kết nối Google Apps Script.',
+      });
+    } finally {
+      setIsTestingScript(false);
+    }
+  };
+
+  const handleActivateLicense = async () => {
+    const cleanKey = licenseKeyInput.trim().toUpperCase();
+    if (!cleanKey) {
+      setLicenseFeedback({ type: 'error', text: 'Vui lòng nhập Mã Key bản quyền.' });
+      return;
+    }
+    const effectiveScriptUrl = normalizeAppsScriptUrl(licenseScriptUrl || DEFAULT_LICENSE_SCRIPT_URL);
+    if (effectiveScriptUrl) saveLicenseScriptUrl(effectiveScriptUrl);
+
+    setIsActivatingLicense(true);
+    setLicenseFeedback(null);
+    try {
+      // 1. Thử kích hoạt qua backend Node/Windows trước
+      try {
+        const resp = await fetch('/api/license/activate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ licenseKey: cleanKey, scriptUrl: effectiveScriptUrl }),
+        });
+        const ctype = resp.headers.get('content-type') || '';
+        if (ctype.includes('application/json')) {
+          const payload = await resp.json();
+          if (!resp.ok || !payload?.ok) {
+            throw new Error(payload?.error || 'Kích hoạt bản quyền thất bại.');
+          }
+          const updated = payload.license as LicenseInfo;
+          setLicenseInfo(updated);
+          saveLicenseInfo(updated);
+          setLicenseKeyInput('');
+          setLicenseFeedback({ type: 'success', text: payload.message || 'Kích hoạt bản quyền thành công!' });
+          return;
+        }
+      } catch (backendErr: any) {
+        // Nếu là lỗi nghiệp vụ từ backend (key sai, khóa, trùng HWID, thiếu scriptUrl) -> ném ra luôn
+        if (backendErr?.message && !String(backendErr.message).includes('Failed to fetch')) {
+          throw backendErr;
+        }
+      }
+
+      // 2. Fallback chạy trực tiếp trên trình duyệt (Web tĩnh)
+      if (!effectiveScriptUrl) {
+        throw new Error(
+          'Chưa cấu hình Link Google Apps Script (/exec). Vui lòng mở "Cài đặt Google Sheet" để dán URL kết nối bảng QUẢN LÝ BẢN QUYỀN BHT MATRIX.'
+        );
+      }
+      const hwid = licenseInfo.hwid || getOrCreateClientHwid();
+      const remote = await callLicenseAppsScriptDirect(effectiveScriptUrl, {
+        action: 'activate',
+        licenseKey: cleanKey,
+        hwid,
+      });
+      if (!remote?.ok) {
+        throw new Error(remote?.message || 'Kích hoạt bản quyền thất bại.');
+      }
+      const updated: LicenseInfo = {
+        active: true,
+        status: 'active',
+        licenseKey: String(remote.licenseKey || cleanKey).trim(),
+        customerName: String(remote.customerName || '').trim(),
+        contact: String(remote.contact || '').trim(),
+        durationDays: typeof remote.durationDays === 'number' ? remote.durationDays : Number(remote.durationDays) || 0,
+        activatedAt: String(remote.activatedAt || '').trim(),
+        expiresAt: String(remote.expiresAt || '').trim(),
+        hwid,
+        lastCheckedAt: String(remote.lastCheckedAt || '').trim(),
+        note: String(remote.note || '').trim(),
+        scriptUrl: effectiveScriptUrl,
+        message: String(remote.message || 'Kích hoạt bản quyền thành công!'),
+      };
+      setLicenseInfo(updated);
+      saveLicenseInfo(updated);
+      setLicenseKeyInput('');
+      setLicenseFeedback({ type: 'success', text: updated.message || 'Kích hoạt bản quyền thành công!' });
+    } catch (err: any) {
+      setLicenseFeedback({ type: 'error', text: err?.message || 'Kích hoạt bản quyền không thành công.' });
+    } finally {
+      setIsActivatingLicense(false);
+    }
+  };
+
+  const handleVerifyLicense = async () => {
+    if (!licenseInfo.licenseKey) return;
+    const effectiveScriptUrl = normalizeAppsScriptUrl(licenseScriptUrl || licenseInfo.scriptUrl || DEFAULT_LICENSE_SCRIPT_URL);
+    setIsVerifyingLicense(true);
+    setLicenseFeedback(null);
+    try {
+      try {
+        const resp = await fetch('/api/license/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ licenseKey: licenseInfo.licenseKey, scriptUrl: effectiveScriptUrl }),
+        });
+        const ctype = resp.headers.get('content-type') || '';
+        if (ctype.includes('application/json')) {
+          const payload = await resp.json();
+          if (payload?.license) {
+            setLicenseInfo(payload.license);
+            saveLicenseInfo(payload.license);
+          }
+          if (!resp.ok || !payload?.ok) {
+            throw new Error(payload?.error || 'Bản quyền không còn hợp lệ.');
+          }
+          setLicenseFeedback({ type: 'success', text: payload.message || 'Bản quyền đang hoạt động hợp lệ!' });
+          return;
+        }
+      } catch (backendErr: any) {
+        if (backendErr?.message && !String(backendErr.message).includes('Failed to fetch')) {
+          throw backendErr;
+        }
+      }
+
+      if (!effectiveScriptUrl) {
+        throw new Error('Chưa có Link Google Apps Script (/exec) để kiểm tra trực tuyến.');
+      }
+      const hwid = licenseInfo.hwid || getOrCreateClientHwid();
+      const remote = await callLicenseAppsScriptDirect(effectiveScriptUrl, {
+        action: 'verify',
+        licenseKey: licenseInfo.licenseKey,
+        hwid,
+      });
+      if (!remote?.ok) {
+        const code = String(remote?.code || '');
+        const invalidInfo: LicenseInfo = {
+          ...licenseInfo,
+          active: false,
+          status: code === 'LOCKED' ? 'locked' : code === 'EXPIRED' ? 'expired' : code === 'HWID_MISMATCH' ? 'mismatch' : 'unactivated',
+          lastCheckedAt: new Date().toLocaleString('vi-VN'),
+          message: remote?.message || 'Bản quyền không còn hợp lệ.',
+        };
+        setLicenseInfo(invalidInfo);
+        saveLicenseInfo(invalidInfo);
+        throw new Error(invalidInfo.message);
+      }
+      const updated: LicenseInfo = {
+        ...licenseInfo,
+        active: true,
+        status: 'active',
+        customerName: String(remote.customerName || licenseInfo.customerName || ''),
+        contact: String(remote.contact || licenseInfo.contact || ''),
+        durationDays: typeof remote.durationDays === 'number' ? remote.durationDays : licenseInfo.durationDays,
+        expiresAt: String(remote.expiresAt || licenseInfo.expiresAt || ''),
+        lastCheckedAt: String(remote.lastCheckedAt || new Date().toLocaleString('vi-VN')),
+        note: String(remote.note || licenseInfo.note || ''),
+        message: String(remote.message || 'Bản quyền hợp lệ.'),
+      };
+      setLicenseInfo(updated);
+      saveLicenseInfo(updated);
+      setLicenseFeedback({ type: 'success', text: updated.message || 'Bản quyền đang hoạt động hợp lệ!' });
+    } catch (err: any) {
+      setLicenseFeedback({ type: 'error', text: err?.message || 'Không thể kiểm tra bản quyền.' });
+    } finally {
+      setIsVerifyingLicense(false);
+    }
+  };
+
+  const handleDeactivateLicense = async () => {
+    try {
+      await fetch('/api/license/deactivate', { method: 'POST' });
+    } catch {}
+    clearSavedLicenseInfo();
+    const hwid = licenseInfo.hwid || getOrCreateClientHwid();
+    const resetInfo: LicenseInfo = {
+      active: false,
+      status: 'unactivated',
+      licenseKey: '',
+      hwid,
+      scriptUrl: licenseScriptUrl,
+    };
+    setLicenseInfo(resetInfo);
+    setLicenseFeedback({ type: 'info', text: 'Đã gỡ Key bản quyền khỏi máy này.' });
   };
 
   return (
@@ -690,10 +987,423 @@ export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({ onNavigateMode
               </div>
             )}
           </div>
+
+          {/* Google Sheet License Management Guide Card */}
+          <div className="bg-white rounded-2xl border border-emerald-200 shadow-xs p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+              <div className="flex items-start gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                  <FileSpreadsheet className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900">
+                    Hướng dẫn tạo Google Sheet tạo &amp; quản lý Key bản quyền
+                  </h4>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Tên Google Sheet chuẩn:{' '}
+                    <strong className="text-emerald-800">{LICENSE_SHEET_NAME}</strong> • Tab:{' '}
+                    <code className="font-semibold text-slate-700">{LICENSE_TAB_NAME}</code> • Menu:{' '}
+                    <strong className="text-amber-700">{LICENSE_MENU_TITLE}</strong>
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleCopy(LICENSE_SHEET_NAME, 'sheetName')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 cursor-pointer"
+                  title="Sao chép tên Google Sheet chuẩn"
+                >
+                  {copiedField === 'sheetName' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Đã chép tên Sheet</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy tên Sheet</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCopy(GOOGLE_SHEET_APPS_SCRIPT_CODE, 'appsScript')}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer"
+                  title="Sao chép toàn bộ mã Google Apps Script để dán vào Google Sheet"
+                >
+                  {copiedField === 'appsScript' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Đã chép Apps Script!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy mã Apps Script</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* 5-step Setup Guide */}
+            <ol className="text-xs text-slate-700 space-y-2 list-decimal pl-5 leading-relaxed">
+              <li>
+                Truy cập{' '}
+                <a
+                  href="https://sheets.google.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-blue-700 font-semibold underline hover:text-blue-800"
+                >
+                  Google Sheets
+                </a>{' '}
+                tạo một bảng tính trống mới và đặt tên chính xác là{' '}
+                <strong className="text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+                  {LICENSE_SHEET_NAME}
+                </strong>
+                .
+              </li>
+              <li>
+                Trên thanh menu Google Sheet chọn <strong>Tiện ích mở rộng (Extensions) → Apps Script</strong>, xóa toàn bộ mã mẫu mặc định và dán đoạn mã <strong>Google Apps Script</strong> bên dưới vào tệp <code className="text-slate-800 font-semibold">Code.gs</code>, sau đó nhấn Lưu (<strong>Ctrl+S</strong>).
+              </li>
+              <li>
+                Quay lại bảng tính Google Sheet và nhấn <strong>F5</strong> để tải lại trang. Menu{' '}
+                <strong className="text-amber-800">{LICENSE_MENU_TITLE}</strong> sẽ xuất hiện trên thanh công cụ → bấm{' '}
+                <strong>1. Khởi tạo bảng {LICENSE_SHEET_NAME}</strong> (lần đầu Google hỏi quyền thì chọn <em>Xem lại quyền → Nâng cao → Đi tới dự án → Cho phép</em>). Hệ thống sẽ tạo tab <code className="font-semibold text-emerald-800">{LICENSE_TAB_NAME}</code> với 10 cột chuẩn.
+              </li>
+              <li>
+                Dùng các mục trong <strong>{LICENSE_MENU_TITLE}</strong> để tạo nhanh Key 30 ngày, Key vĩnh viễn (<strong>Số ngày = 0</strong>), tạo Key gắn tên khách hàng/SĐT, <strong>Reset Mã máy (HWID)</strong> khi khách đổi máy, hoặc <strong>Khóa / Mở khóa Key</strong> trực tiếp.
+              </li>
+              <li>
+                Để phần mềm kiểm tra &amp; kích hoạt Key tự động: trong Apps Script bấm{' '}
+                <strong>Triển khai (Deploy) → Triển khai mới (New deployment) → Ứng dụng web (Web app)</strong>; chọn <em>Thực thi dưới danh nghĩa:</em> <strong>Tôi (Me)</strong> và <em>Ai có quyền truy cập:</em> <strong>Bất kỳ ai (Anyone)</strong> → bấm <strong>Triển khai</strong> rồi copy URL kết thúc bằng <code className="font-semibold text-blue-700">/exec</code> dán vào mục <strong>Cài đặt Google Sheet (/exec)</strong> ở khung Kích hoạt bản quyền bên cạnh.
+              </li>
+            </ol>
+
+            {/* 10-column Preview Table */}
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-bold text-slate-800">
+                Cấu trúc 10 cột chuẩn của trang tính <code className="text-emerald-700">{LICENSE_TAB_NAME}</code> (tự động tạo bởi Apps Script):
+              </div>
+              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                <table className="w-full text-[11px] border-collapse">
+                  <thead>
+                    <tr className="bg-blue-900 text-white font-bold text-left">
+                      <th className="py-1.5 px-2.5 border-r border-blue-800 w-10 text-center">Cột</th>
+                      <th className="py-1.5 px-2.5 border-r border-blue-800">Tên tiêu đề cột</th>
+                      <th className="py-1.5 px-2.5">Ý nghĩa &amp; cách dùng</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {LICENSE_SHEET_COLUMNS.map((c, idx) => (
+                      <tr key={c.col} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'}>
+                        <td className="py-1 px-2.5 border-t border-r border-slate-200 text-center font-mono font-bold text-blue-800">
+                          {c.col}
+                        </td>
+                        <td className="py-1 px-2.5 border-t border-r border-slate-200 font-semibold text-slate-900 whitespace-nowrap">
+                          {c.name}
+                        </td>
+                        <td className="py-1 px-2.5 border-t border-slate-200 text-slate-600">
+                          {c.desc}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Expandable Code Preview */}
+            <div className="border border-slate-200 rounded-xl overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowAppsScriptCode((prev) => !prev)}
+                className="w-full px-3.5 py-2.5 bg-slate-50 hover:bg-slate-100 flex items-center justify-between text-xs font-bold text-slate-800 cursor-pointer"
+              >
+                <span>Mã nguồn Google Apps Script (Code.gs) đầy đủ — dán trực tiếp vào Google Sheet</span>
+                {showAppsScriptCode ? (
+                  <ChevronUp className="w-4 h-4 text-slate-500" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-slate-500" />
+                )}
+              </button>
+              {showAppsScriptCode && (
+                <div className="bg-slate-900 text-slate-100 p-3 text-[11px] font-mono overflow-x-auto max-h-72 overflow-y-auto leading-relaxed">
+                  <pre className="whitespace-pre">{GOOGLE_SHEET_APPS_SCRIPT_CODE}</pre>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
 
-        {/* Right: Buy Me A Coffee / VietQR Card */}
-        <div className="lg:col-span-5">
+        {/* Right: License Card + Buy Me A Coffee / VietQR Card */}
+        <div className="lg:col-span-5 space-y-5">
+          {/* License Information & Activation Card */}
+          <div className="bg-white rounded-2xl border border-indigo-200 shadow-sm overflow-hidden">
+            <div className="px-5 py-3.5 bg-gradient-to-r from-indigo-50 via-blue-50 to-sky-50 border-b border-indigo-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4.5 h-4.5 text-indigo-700" />
+                <h3 className="text-sm font-black text-indigo-950 uppercase tracking-wide">
+                  Thông Tin &amp; Kích Hoạt Bản Quyền
+                </h3>
+              </div>
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                  licenseInfo.active
+                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                    : licenseInfo.status === 'locked'
+                    ? 'bg-rose-100 text-rose-800 border-rose-300'
+                    : licenseInfo.status === 'expired'
+                    ? 'bg-orange-100 text-orange-800 border-orange-300'
+                    : 'bg-amber-100 text-amber-800 border-amber-300'
+                }`}
+              >
+                {licenseInfo.active
+                  ? 'Đã kích hoạt'
+                  : licenseInfo.status === 'locked'
+                  ? 'Key đã khóa'
+                  : licenseInfo.status === 'expired'
+                  ? 'Đã hết hạn'
+                  : licenseInfo.status === 'mismatch'
+                  ? 'Khác thiết bị'
+                  : 'Chưa kích hoạt'}
+              </span>
+            </div>
+
+            <div className="p-4 sm:p-5 space-y-3.5 text-xs">
+              {/* Machine HWID box */}
+              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-bold uppercase text-slate-500 flex items-center gap-1">
+                    <Cpu className="w-3 h-3 text-indigo-600" />
+                    <span>Mã máy của bạn (HWID):</span>
+                  </div>
+                  <div className="font-mono font-bold text-slate-900 text-xs mt-0.5 truncate">
+                    {licenseInfo.hwid || 'Đang nhận diện...'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleCopy(licenseInfo.hwid || '', 'hwid')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold shrink-0 cursor-pointer"
+                  title="Sao chép Mã máy để gửi cho tác giả hoặc kiểm tra trên Google Sheet"
+                >
+                  {copiedField === 'hwid' ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-600" />
+                      <span>Đã chép</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" />
+                      <span>Chép HWID</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {/* Active or saved license details */}
+              {licenseInfo.licenseKey && (
+                <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-1.5 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-600">Mã Key:</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono font-bold text-slate-900">
+                        {showFullLicenseKey ? licenseInfo.licenseKey : maskLicenseKey(licenseInfo.licenseKey)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowFullLicenseKey((v) => !v)}
+                        className="p-0.5 text-slate-500 hover:text-slate-800 cursor-pointer"
+                        title={showFullLicenseKey ? 'Ẩn bớt Mã Key' : 'Hiện đầy đủ Mã Key'}
+                      >
+                        {showFullLicenseKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+                  {licenseInfo.customerName && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-600">Khách hàng / Đơn vị:</span>
+                      <strong className="text-slate-900 text-right">{licenseInfo.customerName}</strong>
+                    </div>
+                  )}
+                  {licenseInfo.contact && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-600">SĐT / Email:</span>
+                      <span className="font-semibold text-slate-800">{licenseInfo.contact}</span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-600">Thời hạn:</span>
+                    <span className="font-bold text-emerald-800">
+                      {licenseInfo.durationDays === 0 || licenseInfo.expiresAt === 'Vĩnh viễn'
+                        ? 'Vĩnh viễn'
+                        : licenseInfo.expiresAt
+                        ? `Hết hạn: ${licenseInfo.expiresAt}`
+                        : licenseInfo.durationDays
+                        ? `${licenseInfo.durationDays} ngày`
+                        : 'Đang hoạt động'}
+                    </span>
+                  </div>
+                  {licenseInfo.activatedAt && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-600">Ngày kích hoạt:</span>
+                      <span className="text-slate-700">{licenseInfo.activatedAt}</span>
+                    </div>
+                  )}
+                  {licenseInfo.lastCheckedAt && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-600">Kiểm tra gần nhất:</span>
+                      <span className="text-slate-700">{licenseInfo.lastCheckedAt}</span>
+                    </div>
+                  )}
+
+                  <div className="pt-2 flex items-center gap-2 flex-wrap border-t border-emerald-200/70">
+                    <button
+                      type="button"
+                      disabled={isVerifyingLicense}
+                      onClick={handleVerifyLicense}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${isVerifyingLicense ? 'animate-spin' : ''}`} />
+                      <span>{isVerifyingLicense ? 'Đang kiểm tra...' : 'Kiểm tra lại online'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDeactivateLicense}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 font-semibold cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Gỡ Key khỏi máy</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Activation input form */}
+              <div className="space-y-2">
+                <label className="block text-[11px] font-bold text-slate-700">
+                  Nhập Mã Key kích hoạt bản quyền:
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="input-license-key"
+                    type="text"
+                    value={licenseKeyInput}
+                    onChange={(e) => setLicenseKeyInput(e.target.value.toUpperCase())}
+                    placeholder="VD: BHT-7F9A-2C4D-8E1B"
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono text-xs font-bold uppercase text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+                  />
+                  <button
+                    id="btn-activate-license"
+                    type="button"
+                    disabled={isActivatingLicense}
+                    onClick={handleActivateLicense}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white shadow-xs shrink-0 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>{isActivatingLicense ? 'Đang kích hoạt...' : 'Kích hoạt'}</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <span className="text-[11px] text-slate-500 flex items-center gap-1">
+                    {normalizeAppsScriptUrl(licenseScriptUrl || DEFAULT_LICENSE_SCRIPT_URL) ? (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <span className="text-emerald-800 font-semibold">
+                          Đã kết nối sẵn Sheet {LICENSE_SHEET_NAME}
+                        </span>
+                      </>
+                    ) : (
+                      'Chưa gắn link Google Sheet Apps Script (/exec).'
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowLicenseSettings((v) => !v)}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 hover:text-indigo-900 cursor-pointer shrink-0"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>{showLicenseSettings ? 'Ẩn cài đặt Sheet' : 'Cài đặt Google Sheet (/exec)'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Google Apps Script Web App URL Settings */}
+              {showLicenseSettings && (
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block font-bold text-slate-700">
+                      Link Web App Google Apps Script của bảng <span className="text-emerald-700">{LICENSE_SHEET_NAME}</span>:
+                    </label>
+                    {DEFAULT_LICENSE_SCRIPT_URL && licenseScriptUrl.trim() !== DEFAULT_LICENSE_SCRIPT_URL && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLicenseScriptUrl(DEFAULT_LICENSE_SCRIPT_URL);
+                          saveLicenseScriptUrl(DEFAULT_LICENSE_SCRIPT_URL);
+                        }}
+                        className="text-[10px] font-bold text-indigo-700 hover:underline shrink-0 cursor-pointer"
+                      >
+                        Dùng link mặc định
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="url"
+                    value={licenseScriptUrl}
+                    onChange={(e) => {
+                      setLicenseScriptUrl(e.target.value);
+                      saveLicenseScriptUrl(e.target.value);
+                    }}
+                    placeholder="https://script.google.com/macros/s/.../exec"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:border-indigo-500"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-slate-500">
+                      {DEFAULT_LICENSE_SCRIPT_URL
+                        ? 'Đã tích hợp sẵn link mặc định của tác giả (có thể bấm để kiểm tra).'
+                        : 'Tạo link này ở Bước 5 trong phần hướng dẫn bên trái.'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isTestingScript}
+                      onClick={handleTestLicenseScript}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-900 disabled:opacity-60 text-white font-bold shrink-0 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${isTestingScript ? 'animate-spin' : ''}`} />
+                      <span>{isTestingScript ? 'Đang thử...' : 'Lưu & Thử kết nối'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Feedback banner */}
+              {licenseFeedback && (
+                <div
+                  className={`p-2.5 rounded-xl border flex items-start gap-2 text-[11px] ${
+                    licenseFeedback.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : licenseFeedback.type === 'error'
+                      ? 'bg-rose-50 border-rose-200 text-rose-800'
+                      : 'bg-sky-50 border-sky-200 text-sky-900'
+                  }`}
+                >
+                  {licenseFeedback.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <span>{licenseFeedback.text}</span>
+                </div>
+              )}
+            </div>
+          </div>
+
           <div className="bg-white rounded-2xl border-2 border-amber-300 shadow-md overflow-hidden">
             <div className="px-5 py-4 bg-gradient-to-r from-amber-50 to-orange-50 border-b border-amber-200 flex items-center justify-between">
               <div className="flex items-center gap-2">

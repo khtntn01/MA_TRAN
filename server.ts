@@ -3,6 +3,9 @@ import fs from 'fs';
 import path from 'path';
 import dns from 'dns';
 import net from 'net';
+import os from 'os';
+import crypto from 'crypto';
+import { execFileSync } from 'child_process';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import dotenv from 'dotenv';
 import mammoth from 'mammoth';
@@ -71,6 +74,13 @@ import {
   applyUpdateFromZipBuffer,
   downloadAndApplyZipUpdate,
 } from './src/utils/appUpdater';
+import {
+  DEFAULT_LICENSE_SCRIPT_URL,
+  LICENSE_SHEET_NAME,
+  LICENSE_TAB_NAME,
+  LicenseInfo,
+  normalizeAppsScriptUrl,
+} from './src/utils/licenseManager';
 
 dotenv.config();
 
@@ -544,6 +554,356 @@ app.post('/api/apply-update', async (req, res) => {
     console.error('Error in /api/apply-update:', error);
     return res.status(400).json({ error: extractErrorMessage(error) });
   }
+});
+
+// =========================================================================
+// QUẢN LÝ BẢN QUYỀN & KÍCH HOẠT KEY (GOOGLE SHEET: QUẢN LÝ BẢN QUYỀN BHT MATRIX)
+// =========================================================================
+let cachedMachineHwid = '';
+function getMachineHwidServer(): string {
+  if (cachedMachineHwid) return cachedMachineHwid;
+  let winGuid = '';
+  if (process.platform === 'win32') {
+    try {
+      const regOut = execFileSync(
+        'reg',
+        ['query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography', '/v', 'MachineGuid'],
+        { encoding: 'utf8', timeout: 2500 }
+      );
+      const m = regOut.match(/MachineGuid\s+REG_\w+\s+([^\r\n]+)/i);
+      if (m && m[1]) winGuid = m[1].trim();
+    } catch {
+      // Fallback sang thông số OS bên dưới
+    }
+  }
+  const nets = os.networkInterfaces();
+  const macs: string[] = [];
+  for (const list of Object.values(nets)) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (item && !item.internal && item.mac && item.mac !== '00:00:00:00:00:00') {
+        macs.push(item.mac);
+      }
+    }
+  }
+  const rawSeed = [
+    winGuid,
+    os.hostname(),
+    os.platform(),
+    os.arch(),
+    os.cpus()?.[0]?.model || '',
+    macs.sort().slice(0, 2).join(','),
+  ].join('|');
+  const hash = crypto.createHash('sha256').update(rawSeed).digest('hex').toUpperCase();
+  cachedMachineHwid = `BHT-PC-${hash.slice(0, 4)}-${hash.slice(4, 8)}-${hash.slice(8, 12)}`;
+  return cachedMachineHwid;
+}
+
+function getLicenseStorageFilePath(): string {
+  const baseDir =
+    process.platform === 'win32'
+      ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'BHT_MATRIX', 'data')
+      : path.join(os.homedir(), '.bht-matrix', 'data');
+  return path.join(baseDir, 'license.json');
+}
+
+function readStoredLicenseServer(): Partial<LicenseInfo> & { scriptUrl?: string } {
+  try {
+    const fp = getLicenseStorageFilePath();
+    if (!fs.existsSync(fp)) return {};
+    const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredLicenseServer(data: Partial<LicenseInfo> & { scriptUrl?: string }): void {
+  const fp = getLicenseStorageFilePath();
+  fs.mkdirSync(path.dirname(fp), { recursive: true });
+  fs.writeFileSync(fp, JSON.stringify(data, null, 2), 'utf8');
+}
+
+function resolveEffectiveLicenseScriptUrl(overrideUrl?: string): string {
+  const stored = readStoredLicenseServer();
+  const candidates = [
+    overrideUrl,
+    stored.scriptUrl,
+    process.env.LICENSE_SCRIPT_URL,
+    DEFAULT_LICENSE_SCRIPT_URL,
+  ];
+  for (const c of candidates) {
+    const norm = normalizeAppsScriptUrl(String(c || ''));
+    if (norm) return norm;
+  }
+  return '';
+}
+
+async function callGoogleAppsScriptServer(
+  rawUrl: string,
+  payload: { action: 'ping' | 'activate' | 'verify'; licenseKey?: string; hwid?: string }
+): Promise<any> {
+  const cleanUrl = normalizeAppsScriptUrl(rawUrl);
+  if (!cleanUrl) {
+    throw new Error('Chưa cấu hình URL Google Apps Script (/exec) của bảng QUẢN LÝ BẢN QUYỀN BHT MATRIX.');
+  }
+  const parsed = new URL(cleanUrl);
+  if (parsed.protocol !== 'https:') {
+    throw new Error('URL Google Apps Script phải bắt đầu bằng https://');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    (net.isIP(host) !== 0 && isPrivateOrLocalIp(host))
+  ) {
+    throw new Error('Không cho phép địa chỉ nội bộ.');
+  }
+  const resolvedIps = await dns.promises.lookup(host, { all: true }).catch(() => []);
+  if (!resolvedIps.length || resolvedIps.some((r) => isPrivateOrLocalIp(r.address))) {
+    throw new Error('Địa chỉ máy chủ Google Apps Script không hợp lệ.');
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    let resp: Response;
+    if (payload.action === 'ping') {
+      const sep = cleanUrl.includes('?') ? '&' : '?';
+      resp = await fetch(`${cleanUrl}${sep}action=ping&_t=${Date.now()}`, {
+        method: 'GET',
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+    } else {
+      resp = await fetch(cleanUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        redirect: 'follow',
+        body: JSON.stringify({
+          ...payload,
+          sheetName: LICENSE_SHEET_NAME,
+          tabName: LICENSE_TAB_NAME,
+          appName: 'BHT MATRIX',
+        }),
+        signal: controller.signal,
+      });
+    }
+    if (!resp.ok) {
+      throw new Error(`Google Apps Script trả về lỗi HTTP ${resp.status}.`);
+    }
+    const text = await resp.text();
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new Error(
+        'Google Apps Script chưa trả về JSON hợp lệ. Vui lòng kiểm tra lại quyền truy cập Web App ("Bất kỳ ai" / "Anyone").'
+      );
+    }
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+app.get('/api/license/status', (req, res) => {
+  const hwid = getMachineHwidServer();
+  const stored = readStoredLicenseServer();
+  const scriptUrl = resolveEffectiveLicenseScriptUrl();
+  res.json({
+    success: true,
+    hwid,
+    scriptUrl,
+    license: {
+      active: Boolean(stored.active),
+      status: stored.status || (stored.active ? 'active' : 'unactivated'),
+      licenseKey: stored.licenseKey || '',
+      customerName: stored.customerName || '',
+      contact: stored.contact || '',
+      durationDays: typeof stored.durationDays === 'number' ? stored.durationDays : undefined,
+      activatedAt: stored.activatedAt || '',
+      expiresAt: stored.expiresAt || '',
+      hwid: stored.hwid || hwid,
+      lastCheckedAt: stored.lastCheckedAt || '',
+      note: stored.note || '',
+      scriptUrl,
+      message: stored.message || '',
+    },
+  });
+});
+
+app.post('/api/license/ping', async (req, res) => {
+  try {
+    const rawUrl = String(req.body?.scriptUrl || '').trim();
+    const effectiveUrl = resolveEffectiveLicenseScriptUrl(rawUrl);
+    if (!effectiveUrl) {
+      return res.status(400).json({ error: 'Vui lòng dán đường dẫn Google Apps Script (/exec) để kiểm tra kết nối.' });
+    }
+    const result = await callGoogleAppsScriptServer(effectiveUrl, { action: 'ping' });
+    if (result?.ok) {
+      const current = readStoredLicenseServer();
+      writeStoredLicenseServer({ ...current, scriptUrl: effectiveUrl });
+    }
+    return res.json({ success: Boolean(result?.ok), data: result, scriptUrl: effectiveUrl });
+  } catch (error: any) {
+    return res.status(400).json({ error: extractErrorMessage(error) });
+  }
+});
+
+app.post('/api/license/activate', async (req, res) => {
+  try {
+    const licenseKey = String(req.body?.licenseKey || '').trim().toUpperCase();
+    const customUrl = String(req.body?.scriptUrl || '').trim();
+    const effectiveUrl = resolveEffectiveLicenseScriptUrl(customUrl);
+    const hwid = getMachineHwidServer();
+
+    if (!licenseKey) {
+      return res.status(400).json({ error: 'Vui lòng nhập Mã Key bản quyền.' });
+    }
+    if (!effectiveUrl) {
+      return res.status(400).json({
+        error:
+          'Chưa cấu hình Link Google Apps Script (/exec) kết nối với Google Sheet "QUẢN LÝ BẢN QUYỀN BHT MATRIX". Vui lòng cấu hình trong mục Kết nối Google Sheet hoặc liên hệ tác giả.',
+      });
+    }
+
+    const remote = await callGoogleAppsScriptServer(effectiveUrl, {
+      action: 'activate',
+      licenseKey,
+      hwid,
+    });
+
+    if (!remote?.ok) {
+      return res.status(400).json({
+        ok: false,
+        code: remote?.code || 'ACTIVATION_FAILED',
+        error: remote?.message || 'Kích hoạt bản quyền thất bại.',
+        hwid,
+      });
+    }
+
+    const licenseInfo: LicenseInfo = {
+      active: true,
+      status: 'active',
+      licenseKey: String(remote.licenseKey || licenseKey).trim(),
+      customerName: String(remote.customerName || '').trim(),
+      contact: String(remote.contact || '').trim(),
+      durationDays: typeof remote.durationDays === 'number' ? remote.durationDays : Number(remote.durationDays) || 0,
+      activatedAt: String(remote.activatedAt || '').trim(),
+      expiresAt: String(remote.expiresAt || '').trim(),
+      hwid,
+      lastCheckedAt: String(remote.lastCheckedAt || '').trim(),
+      note: String(remote.note || '').trim(),
+      scriptUrl: effectiveUrl,
+      message: String(remote.message || 'Kích hoạt bản quyền thành công!'),
+    };
+    writeStoredLicenseServer(licenseInfo);
+
+    return res.json({
+      success: true,
+      ok: true,
+      message: licenseInfo.message,
+      hwid,
+      license: licenseInfo,
+    });
+  } catch (error: any) {
+    return res.status(400).json({ error: extractErrorMessage(error) });
+  }
+});
+
+app.post('/api/license/verify', async (req, res) => {
+  try {
+    const stored = readStoredLicenseServer();
+    const licenseKey = String(req.body?.licenseKey || stored.licenseKey || '').trim().toUpperCase();
+    const customUrl = String(req.body?.scriptUrl || '').trim();
+    const effectiveUrl = resolveEffectiveLicenseScriptUrl(customUrl);
+    const hwid = getMachineHwidServer();
+
+    if (!licenseKey) {
+      return res.status(400).json({ error: 'Chưa có Mã Key bản quyền để kiểm tra.' });
+    }
+    if (!effectiveUrl) {
+      return res.status(400).json({ error: 'Chưa cấu hình Link Google Apps Script (/exec).' });
+    }
+
+    const remote = await callGoogleAppsScriptServer(effectiveUrl, {
+      action: 'verify',
+      licenseKey,
+      hwid,
+    });
+
+    if (!remote?.ok) {
+      const code = String(remote?.code || '');
+      const statusMap: Record<string, LicenseInfo['status']> = {
+        LOCKED: 'locked',
+        EXPIRED: 'expired',
+        HWID_MISMATCH: 'mismatch',
+      };
+      const updatedInvalid: LicenseInfo = {
+        active: false,
+        status: statusMap[code] || 'unactivated',
+        licenseKey,
+        customerName: stored.customerName || '',
+        contact: stored.contact || '',
+        durationDays: stored.durationDays,
+        activatedAt: stored.activatedAt || '',
+        expiresAt: stored.expiresAt || '',
+        hwid,
+        lastCheckedAt: new Date().toLocaleString('vi-VN'),
+        scriptUrl: effectiveUrl,
+        message: remote?.message || 'Bản quyền không còn hợp lệ.',
+      };
+      writeStoredLicenseServer(updatedInvalid);
+      return res.status(400).json({
+        ok: false,
+        code,
+        error: updatedInvalid.message,
+        license: updatedInvalid,
+      });
+    }
+
+    const licenseInfo: LicenseInfo = {
+      active: true,
+      status: 'active',
+      licenseKey: String(remote.licenseKey || licenseKey).trim(),
+      customerName: String(remote.customerName || stored.customerName || '').trim(),
+      contact: String(remote.contact || stored.contact || '').trim(),
+      durationDays: typeof remote.durationDays === 'number' ? remote.durationDays : Number(remote.durationDays) || 0,
+      activatedAt: String(remote.activatedAt || stored.activatedAt || '').trim(),
+      expiresAt: String(remote.expiresAt || stored.expiresAt || '').trim(),
+      hwid,
+      lastCheckedAt: String(remote.lastCheckedAt || '').trim(),
+      note: String(remote.note || stored.note || '').trim(),
+      scriptUrl: effectiveUrl,
+      message: String(remote.message || 'Bản quyền đang hoạt động hợp lệ.'),
+    };
+    writeStoredLicenseServer(licenseInfo);
+
+    return res.json({
+      success: true,
+      ok: true,
+      message: licenseInfo.message,
+      license: licenseInfo,
+    });
+  } catch (error: any) {
+    return res.status(400).json({ error: extractErrorMessage(error) });
+  }
+});
+
+app.post('/api/license/deactivate', (req, res) => {
+  const hwid = getMachineHwidServer();
+  const stored = readStoredLicenseServer();
+  const scriptUrl = resolveEffectiveLicenseScriptUrl();
+  const resetInfo: LicenseInfo = {
+    active: false,
+    status: 'unactivated',
+    licenseKey: '',
+    hwid,
+    scriptUrl: stored.scriptUrl || scriptUrl,
+    message: 'Đã gỡ thông tin bản quyền khỏi thiết bị này.',
+  };
+  writeStoredLicenseServer(resetInfo);
+  res.json({ success: true, license: resetInfo });
 });
 
 // Endpoint to verify API Key (supports user custom key test connection)
