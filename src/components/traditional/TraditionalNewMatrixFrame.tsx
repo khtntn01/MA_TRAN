@@ -646,6 +646,7 @@ export const TraditionalNewMatrixFrame: React.FC<TraditionalNewMatrixFrameProps>
       scoreConfig: {
         ...effectiveConfig,
         configuredTopics: syncedTopics,
+        textbookData: compactTextbookForStorage(textbookData) || textbookData,
       },
       items: rebalancedItems,
       examPaper: {

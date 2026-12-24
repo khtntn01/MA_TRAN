@@ -578,48 +578,75 @@ export async function exportTraditionalExamToWord(
         const hasAny = hasRec || hasComp || hasApp || hasAdv;
 
         const fullObj = ensureTraditionalLearningObjectives(it, titleInfo.subject, titleInfo.grade);
+        const isUserCustom = Boolean(
+          it.userProvidedObjectives || (it.customObjectivesRaw && it.customObjectivesRaw.trim().length > 0)
+        );
+        const fmtObj = (txt?: string) => (isUserCustom ? (txt || '').trim() : cleanLearningObjectives(txt || ''));
         const subRows: WordLevelSubRow[] = [];
 
-        if ((hasRec || !hasAny) && fullObj.recognition) {
-          subRows.push({
-            key: 'recognition',
-            tn: recTN,
-            tl: recTL,
-            text: `Nhận biết:\n${cleanLearningObjectives(fullObj.recognition)}`,
-          });
-        }
-        if ((hasComp || !hasAny) && fullObj.comprehension) {
-          subRows.push({
-            key: 'comprehension',
-            tn: compTN,
-            tl: compTL,
-            text: `Thông hiểu:\n${cleanLearningObjectives(fullObj.comprehension)}`,
-          });
-        }
-        if (hasApp && fullObj.application) {
-          subRows.push({
-            key: 'application',
-            tn: appTN,
-            tl: appTL,
-            text: `Vận dụng:\n${cleanLearningObjectives(fullObj.application)}`,
-          });
-        }
-        if (hasAdv && fullObj.advanced) {
-          subRows.push({
-            key: 'advanced',
-            tn: advTN,
-            tl: advTL,
-            text: `Vận dụng cao:\n${cleanLearningObjectives(fullObj.advanced)}`,
-          });
-        }
+        if (isUserCustom) {
+          const recTxt = fmtObj(fullObj.recognition);
+          const compTxt = fmtObj(fullObj.comprehension);
+          const appTxt = fmtObj(fullObj.application);
+          const advTxt = fmtObj(fullObj.advanced);
 
-        if (subRows.length === 0) {
-          subRows.push({
-            key: 'recognition',
-            tn: recTN,
-            tl: recTL,
-            text: '- Thực hiện theo chuẩn kiến thức kĩ năng CT GDPT 2018.',
-          });
+          if (hasRec || recTxt) {
+            subRows.push({ key: 'recognition', tn: recTN, tl: recTL, text: recTxt ? `Nhận biết:\n${recTxt}` : '' });
+          }
+          if (hasComp || compTxt) {
+            subRows.push({ key: 'comprehension', tn: compTN, tl: compTL, text: compTxt ? `Thông hiểu:\n${compTxt}` : '' });
+          }
+          if (hasApp || appTxt) {
+            subRows.push({ key: 'application', tn: appTN, tl: appTL, text: appTxt ? `Vận dụng:\n${appTxt}` : '' });
+          }
+          if (hasAdv || advTxt) {
+            subRows.push({ key: 'advanced', tn: advTN, tl: advTL, text: advTxt ? `Vận dụng cao:\n${advTxt}` : '' });
+          }
+          if (subRows.length === 0) {
+            subRows.push({ key: 'recognition', tn: recTN, tl: recTL, text: '' });
+          }
+        } else {
+          if ((hasRec || !hasAny) && fullObj.recognition) {
+            subRows.push({
+              key: 'recognition',
+              tn: recTN,
+              tl: recTL,
+              text: `Nhận biết:\n${fmtObj(fullObj.recognition)}`,
+            });
+          }
+          if ((hasComp || !hasAny) && fullObj.comprehension) {
+            subRows.push({
+              key: 'comprehension',
+              tn: compTN,
+              tl: compTL,
+              text: `Thông hiểu:\n${fmtObj(fullObj.comprehension)}`,
+            });
+          }
+          if (hasApp && fullObj.application) {
+            subRows.push({
+              key: 'application',
+              tn: appTN,
+              tl: appTL,
+              text: `Vận dụng:\n${fmtObj(fullObj.application)}`,
+            });
+          }
+          if (hasAdv && fullObj.advanced) {
+            subRows.push({
+              key: 'advanced',
+              tn: advTN,
+              tl: advTL,
+              text: `Vận dụng cao:\n${fmtObj(fullObj.advanced)}`,
+            });
+          }
+
+          if (subRows.length === 0) {
+            subRows.push({
+              key: 'recognition',
+              tn: recTN,
+              tl: recTL,
+              text: '- Thực hiện theo chuẩn kiến thức kĩ năng CT GDPT 2018.',
+            });
+          }
         }
 
         return {

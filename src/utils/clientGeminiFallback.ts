@@ -103,11 +103,12 @@ function getClientGenAI(apiKey: string): GoogleGenAI {
 }
 
 const CLIENT_STRONGEST_GEMINI_MODELS = [
-  'gemini-3.1-pro-preview',
+  'gemini-4-carbon',
+  'gemini-4-neon',
+  'gemini-4-hydrogen',
   'gemini-3.8-flash',
-  'gemini-3.6-flash',
+  'gemini-3.1-pro-preview',
   'gemini-2.5-flash',
-  'gemini-3.1-flash-lite',
 ];
 
 async function callClientGeminiWithFallback(
@@ -120,7 +121,7 @@ async function callClientGeminiWithFallback(
     preferredModel?: string;
   }
 ) {
-  const preferred = options.preferredModel || 'gemini-3.1-pro-preview';
+  const preferred = options.preferredModel || 'gemini-4-carbon';
   const modelsToTry = [preferred, ...CLIENT_STRONGEST_GEMINI_MODELS].filter(
     (m, i, a) => Boolean(m) && a.indexOf(m) === i
   );
@@ -215,7 +216,7 @@ export async function executeClientSideGeminiFallback(
     // 1. Verify API key
     if (endpoint.includes('/api/verify-api-key')) {
       const response = await callClientGeminiWithFallback(ai, {
-        preferredModel: 'gemini-3.1-pro-preview',
+        preferredModel: 'gemini-4-carbon',
         contents: 'Ping: trả về duy nhất chữ "PONG".',
       });
       return {
@@ -235,7 +236,7 @@ export async function executeClientSideGeminiFallback(
       let extractedText = typeof fileText === 'string' ? fileText.trim() : '';
       if (!extractedText && base64Data) {
         const res = await callClientGeminiWithFallback(ai, {
-          preferredModel: 'gemini-3.1-pro-preview',
+          preferredModel: 'gemini-4-carbon',
           contents: [
             {
               inlineData: {
@@ -321,6 +322,21 @@ export async function executeClientSideGeminiFallback(
     if (endpoint.includes('/api/generate-gdpt-objectives')) {
       const { subject, grade, topicName, unitName, coreObjectives, includeAdvanced = false, textbookData } = body || {};
       const cleanCore = typeof coreObjectives === 'string' ? coreObjectives.trim() : '';
+      if (cleanCore) {
+        const guardedDirect = includeAdvanced
+          ? ensureTraditionalLearningObjectives(
+              { unitName: unitName || '', topicName: topicName || '', customObjectivesRaw: cleanCore, userProvidedObjectives: true },
+              subject || '',
+              grade || ''
+            )
+          : ensureCV7991LearningObjectives(
+              { unitName: unitName || '', topicName: topicName || '', customObjectivesRaw: cleanCore, userProvidedObjectives: true },
+              subject || '',
+              grade || ''
+            );
+        return { ok: true, status: 200, data: { success: true, data: guardedDirect } };
+      }
+
       const schemaProps: Record<string, any> = {
         recognition: { type: Type.STRING },
         comprehension: { type: Type.STRING },
@@ -332,9 +348,9 @@ export async function executeClientSideGeminiFallback(
         reqFields.push('advanced');
       }
       const textbookNote = buildTextbookReferenceInstruction(textbookData, subject || '', grade || '');
-      const promptText = `Hãy suy nghĩ và viết Yêu cầu cần đạt chuẩn CT GDPT 2018 cho:\n- Môn học: ${subject || 'Khoa học tự nhiên'}\n- Khối lớp: ${grade || '7'}\n- Chủ đề: ${topicName || ''}\n- Đơn vị kiến thức / Bài học: ${unitName || ''}${cleanCore ? `\n- Yêu cầu cần đạt cốt lõi người dùng nhập (giữ nguyên VÀ phát triển thêm theo các mức độ nhận thức phù hợp với đơn vị kiến thức và chủ đề):\n${cleanCore}` : ''}${textbookNote ? `\n\n${textbookNote}` : ''}`;
+      const promptText = `Hãy phân tích và viết Yêu cầu cần đạt chuẩn CT GDPT 2018 cho:\n- Môn học: ${subject || 'Khoa học tự nhiên'}\n- Khối lớp: ${grade || '7'}\n- Chủ đề: ${topicName || ''}\n- Đơn vị kiến thức / Bài học: ${unitName || ''}${textbookNote ? `\n\n${textbookNote}` : ''}`;
       const response = await callClientGeminiWithFallback(ai, {
-        systemInstruction: `Bạn là chuyên gia thẩm định chương trình giáo dục phổ thông Việt Nam (CT GDPT 2018 và CV 7991/BGDĐT-GDTrH). Xây dựng Yêu cầu cần đạt (Bản đặc tả) chính xác cho môn học, khối lớp, đơn vị kiến thức và chủ đề được yêu cầu với các mức độ: recognition (Nhận biết), comprehension (Thông hiểu), application (Vận dụng)${includeAdvanced ? ', advanced (Vận dụng cao)' : ''}. Viết bằng ngôn ngữ phổ thông cụ thể, dễ hiểu theo SGK hiện hành (cấm dùng từ ngữ hàn lâm, quá cấp độ hoặc nhầm sang môn/lớp khác). Nếu người dùng có nhập Yêu cầu cần đạt cốt lõi, BẮT BUỘC giữ nguyên các ý cốt lõi đó VÀ dựa vào đó suy nghĩ, phát triển thêm các yêu cầu cần đạt phù hợp với nội dung từng mức độ theo đúng đơn vị kiến thức và chủ đề. Mỗi ý bắt đầu bằng dấu '- '.
+        systemInstruction: `Bạn là chuyên gia thẩm định chương trình giáo dục phổ thông Việt Nam (CT GDPT 2018 và CV 7991/BGDĐT-GDTrH). Nếu có tài liệu Sách giáo khoa hoặc file chứa Yêu cầu cần đạt đính kèm, BẮT BUỘC dựa trực tiếp vào nội dung tài liệu đó để viết Bản đặc tả Yêu cầu cần đạt cho môn học "${subject || ''}", khối lớp "${grade || ''}", đơn vị kiến thức "${unitName || ''}" với các mức độ: recognition (Nhận biết), comprehension (Thông hiểu), application (Vận dụng)${includeAdvanced ? ', advanced (Vận dụng cao)' : ''}. Viết bằng ngôn ngữ phổ thông cụ thể, dễ hiểu theo SGK hiện hành (cấm dùng từ ngữ hàn lâm, quá cấp độ hoặc nhầm sang môn/lớp khác). Mỗi ý bắt đầu bằng dấu '- '.
 ${buildStrictCurriculumLockInstruction(subject || 'Khoa học tự nhiên', grade || '7')}`,
         contents: buildClientContentsWithTextbookPdf(promptText, textbookData),
         responseMimeType: 'application/json',
@@ -347,12 +363,12 @@ ${buildStrictCurriculumLockInstruction(subject || 'Khoa học tự nhiên', grad
       const parsedData = safeParseJsonText(response.text || '{}', {});
       const guarded = includeAdvanced
         ? ensureTraditionalLearningObjectives(
-            { unitName: unitName || '', topicName: topicName || '', customObjectivesRaw: cleanCore, learningObjectives: parsedData },
+            { unitName: unitName || '', topicName: topicName || '', learningObjectives: parsedData },
             subject || '',
             grade || ''
           )
         : ensureCV7991LearningObjectives(
-            { unitName: unitName || '', topicName: topicName || '', customObjectivesRaw: cleanCore, learningObjectives: parsedData },
+            { unitName: unitName || '', topicName: topicName || '', learningObjectives: parsedData },
             subject || '',
             grade || ''
           );
@@ -503,7 +519,7 @@ TUYỆT ĐỐI KHÔNG viết chung chung kiểu "Liệt kê đầy đủ 04 quy 
               : (ct.unitName || '').trim();
             const userObjStr =
               ct.learningObjectives && String(ct.learningObjectives).trim().length > 0
-                ? ` - Yêu cầu cần đạt cốt lõi người dùng nhập (BẮT BUỘC giữ nguyên các YCCĐ cốt lõi này VÀ dựa vào đó suy nghĩ, phát triển thêm YCCĐ phù hợp cho đầy đủ cả 4 mức độ Nhận biết, Thông hiểu, Vận dụng, Vận dụng cao theo từng đơn vị kiến thức và chủ đề "${ct.topicName}"): ${String(ct.learningObjectives).trim()}`
+                ? ` - Yêu cầu cần đạt do người dùng nhập cho chủ đề này (TUYỆT ĐỐI GIỮ NGUYÊN NGUYÊN VĂN 100%, KHÔNG ĐƯỢC TỰ Ý THÊM BỚT HAY VIẾT LẠI): ${String(ct.learningObjectives).trim()}`
                 : '';
             const suggestedUnits = !units ? inferKnowledgeUnitsForTopic(ct.topicName || `Chủ đề ${idx + 1}`, subject, grade) : [];
             return `Chủ đề ${idx + 1}: "${ct.topicName}" (${ct.allocatedScore} điểm)${
@@ -682,7 +698,9 @@ TUYỆT ĐỐI KHÔNG viết chung chung kiểu "Liệt kê đầy đủ 04 quy 
       const tradPromptText = `Môn: ${subject} - Lớp: ${grade} - Năm học: ${academicYear}\nKì kiểm tra: ${examType} - Thời gian: ${duration} phút\nTrường: ${schoolName} - Đơn vị: ${departmentName}\nTổng điểm: ${actualTotalScore}đ (TN: ${actualMCScore}đ - ${mcCount} câu; TL: ${actualEssayScore}đ - ${essayCount} câu)\nTỉ lệ: Nhận biết ${ratioRecognition}%, Thông hiểu ${ratioComprehension}%, Vận dụng ${ratioApplication}%, Vận dụng cao ${ratioAdvancedApplication}%\nChủ đề:\n${topicsPrompt}\nGhi chú: ${additionalNotes || 'Không'}${textbookNoteTrad ? `\n\n${textbookNoteTrad}` : ''}`;
 
       const response = await callClientGeminiWithFallback(ai, {
-        systemInstruction: `Bạn là chuyên gia khảo thí Bộ GD&ĐT Việt Nam. Hãy xây dựng Ma trận, Bản đặc tả (đầy đủ 4 mức độ Nhận biết, Thông hiểu, Vận dụng, Vận dụng cao trong learningObjectives bằng ngôn ngữ phổ thông cụ thể, dễ hiểu đúng SGK CT GDPT 2018; cấm từ ngữ hàn lâm hay nhầm môn/lớp; khi người dùng nhập yêu cầu cần đạt cốt lõi thì ngoài những yêu cầu cần đạt cốt lõi đó, hãy dựa vào đó và các mức độ nhận thức để suy nghĩ, phát triển yêu cầu cần đạt phù hợp với nội dung từng mức độ theo đơn vị kiến thức và chủ đề đó. TUYỆT ĐỐI KHÔNG ghi những câu dẫn chung chung như "Nhận biết, nêu được các kiến thức trọng tâm theo yêu cầu cần đạt:", "Vận dụng giải bài tập và xử lí tình huống thực tế theo yêu cầu cần đạt:", "Vận dụng cao giải quyết tình huống thực tiễn về:" mà GHI LUÔN trực tiếp các yêu cầu cần đạt cụ thể phù hợp với nội dung và chủ đề)${onlyMatrixAndSpec ? '' : ' và Đề kiểm tra kèm Hướng dẫn chấm chi tiết cụ thể (detailedSolution liệt kê trực tiếp đầy đủ nội dung câu trả lời, kèm answerImageSvg nếu câu hỏi yêu cầu vẽ hình)'}.
+        systemInstruction: `Bạn là chuyên gia khảo thí Bộ GD&ĐT Việt Nam. Hãy xây dựng Ma trận và Bản đặc tả theo đúng CT GDPT 2018 (môn ${subject}, lớp ${grade}):
+- ĐỐI VỚI CHỦ ĐỀ / ĐƠN VỊ KIẾN THỨC MÀ NGƯỜI DÙNG ĐÃ NHẬP YÊU CẦU CẦN ĐẠT: TUYỆT ĐỐI GIỮ NGUYÊN NGUYÊN VĂN 100% nội dung người dùng đã nhập, KHÔNG ĐƯỢC TỰ Ý THÊM, BỚT hay viết lại.
+- ĐỐI VỚI CHỦ ĐỀ / ĐƠN VỊ KIẾN THỨC MÀ NGƯỜI DÙNG KHÔNG NHẬP YÊU CẦU CẦN ĐẠT: Nếu có file Sách giáo khoa hoặc tài liệu chứa Yêu cầu cần đạt đính kèm, BẮT BUỘC dựa trực tiếp vào nội dung tài liệu đó để viết Bản đặc tả 4 mức độ (Nhận biết, Thông hiểu, Vận dụng, Vận dụng cao) phù hợp đúng môn học, khối lớp, đơn vị kiến thức bằng ngôn ngữ phổ thông cụ thể, dễ hiểu (TUYỆT ĐỐI CẤM TỪ NGỮ HÀN LÂM hay nhầm môn/lớp, cấm ghi các câu dẫn chung chung như "Nhận biết, nêu được các kiến thức trọng tâm theo yêu cầu cần đạt:").${onlyMatrixAndSpec ? '' : ' Kèm Đề kiểm tra và Hướng dẫn chấm chi tiết cụ thể (detailedSolution liệt kê trực tiếp đầy đủ nội dung câu trả lời, kèm answerImageSvg nếu câu hỏi yêu cầu vẽ hình).'}
 BẮT BUỘC TUYỆT ĐỐI VỀ ĐIỂM CHỦ ĐỀ: Điểm tổng của TỪNG chủ đề (tổng điểm TN + TL các đơn vị kiến thức thuộc chủ đề đó) PHẢI BẰNG ĐÚNG CHÍNH XÁC điểm allocatedScore do người dùng nhập. TUYỆT ĐỐI KHÔNG tự ý tăng, giảm hay san điểm từ chủ đề này sang chủ đề khác.
 ${buildStrictCurriculumLockInstruction(subject, grade)}`,
         contents: buildClientContentsWithTextbookPdf(tradPromptText, textbookData),
@@ -766,7 +784,7 @@ ${buildStrictCurriculumLockInstruction(subject, grade)}`,
               contents: opts.contents,
               responseMimeType: 'application/json',
               responseSchema: opts.responseSchema,
-              preferredModel: 'gemini-3.1-pro-preview',
+              preferredModel: 'gemini-4-carbon',
             });
             return safeParseJsonText(r.text || '[]', []);
           },
@@ -928,7 +946,7 @@ ${buildStrictCurriculumLockInstruction(subject, grade)}`,
             contents: opts.contents,
             responseMimeType: 'application/json',
             responseSchema: opts.responseSchema,
-            preferredModel: 'gemini-3.1-pro-preview',
+            preferredModel: 'gemini-4-carbon',
           });
           return safeParseJsonText(r.text || '[]', []);
         },
@@ -946,7 +964,9 @@ ${buildStrictCurriculumLockInstruction(subject, grade)}`,
       const textbookNoteMatrix = buildTextbookReferenceInstruction(textbookData, subject, grade);
       const matrixPromptText = `Môn: ${subject} - Lớp: ${grade} - Kì thi: ${examType || 'Cuối học kì 1'} - Thời gian: ${duration || 90} phút - Trường: ${schoolName || ''}\nChủ đề: ${topics ? JSON.stringify(topics) : 'Tự động theo SGK GDPT 2018'}\nPhân phối: ${distributionPreference || ''}\nYêu cầu thêm: ${additionalRequirements || ''}${textbookNoteMatrix ? `\n\n${textbookNoteMatrix}` : ''}`;
       const response = await callClientGeminiWithFallback(ai, {
-        systemInstruction: `Bạn là chuyên gia khảo thí Bộ GD&ĐT Việt Nam. Tạo Ma trận và Bản đặc tả đề kiểm tra định kì theo Công văn 7991/BGDĐT-GDTrH với đầy đủ 3 mức độ Nhận biết, Thông hiểu, Vận dụng trong learningObjectives bằng ngôn ngữ phổ thông cụ thể, dễ hiểu theo SGK hiện hành (cấm văn phong hàn lâm hay nhầm môn/lớp).
+        systemInstruction: `Bạn là chuyên gia khảo thí Bộ GD&ĐT Việt Nam. Tạo Ma trận và Bản đặc tả đề kiểm tra định kì theo Công văn 7991/BGDĐT-GDTrH (Môn ${subject}, Lớp ${grade}):
+- Nếu giáo viên ĐÃ nhập yêu cầu cần đạt cho chủ đề/bài học: GIỮ NGUYÊN NGUYÊN VĂN 100%, TUYỆT ĐỐI KHÔNG tự ý thêm bớt hay viết lại.
+- Nếu giáo viên KHÔNG nhập yêu cầu cần đạt mà có tải file Sách giáo khoa hoặc tài liệu chứa Yêu cầu cần đạt: BẮT BUỘC dựa trực tiếp vào nội dung tài liệu đó để viết Bản đặc tả 3 mức độ Nhận biết, Thông hiểu, Vận dụng phù hợp đúng môn học, khối lớp, bằng ngôn ngữ phổ thông cụ thể, dễ hiểu theo SGK hiện hành (TUYỆT ĐỐI CẤM văn phong hàn lâm hay nhầm môn/lớp).
 ${buildStrictCurriculumLockInstruction(subject, grade)}`,
         contents: buildClientContentsWithTextbookPdf(matrixPromptText, textbookData),
         responseMimeType: 'application/json',
@@ -1087,7 +1107,7 @@ QUY TẮC HÌNH VẼ: Nếu câu hỏi có hình vẽ/đồ thị/sơ đồ/hìn
                 contents: opts.contents,
                 responseMimeType: 'application/json',
                 responseSchema: opts.responseSchema,
-                preferredModel: 'gemini-3.1-pro-preview',
+                preferredModel: 'gemini-4-carbon',
               });
               return safeParseJsonText(r.text || '[]', []);
             },
@@ -1242,7 +1262,7 @@ Hãy nhận diện:
             },
             required: ['summary', 'totalEstimatedQuestions', 'partCounts', 'cleanExamText'],
           },
-          preferredModel: 'gemini-2.5-flash',
+          preferredModel: 'gemini-4-carbon',
         });
 
         const parsedAnalysis = safeParseJsonText(response.text || '{}', {});
@@ -1386,7 +1406,7 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
           hasPart3: parsedOrig.hasPart3,
           hasPart4: parsedOrig.hasPart4,
         }),
-        preferredModel: 'gemini-2.5-flash',
+        preferredModel: 'gemini-4-carbon',
       });
 
       const rawData = safeParseJsonText(response.text || '[]', []);
@@ -1425,7 +1445,7 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
                 contents: opts.contents,
                 responseMimeType: 'application/json',
                 responseSchema: opts.responseSchema,
-                preferredModel: 'gemini-3.1-pro-preview',
+                preferredModel: 'gemini-4-carbon',
               });
               return safeParseJsonText(r.text || '[]', []);
             },
@@ -1455,7 +1475,7 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
         return { ok: false, status: 400, error: 'Nội dung file rỗng' };
       }
       const response = await callClientGeminiWithFallback(ai, {
-        systemInstruction: `Bạn là trợ lí chuyên gia giáo dục của Bộ GD&ĐT Việt Nam theo Chương trình GDPT 2018 (CV 7991/BGDĐT-GDTrH). Trích xuất danh sách các Chủ đề (topicName), Bài học / Đơn vị kiến thức (unitName), điểm phân bổ (allocatedScore) và Yêu cầu cần đạt (learningObjectives: recognition, comprehension, application) từ văn bản tài liệu.`,
+        systemInstruction: `Bạn là trợ lí chuyên gia giáo dục của Bộ GD&ĐT Việt Nam theo Chương trình GDPT 2018 (CV 7991/BGDĐT-GDTrH). Trích xuất danh sách các Chủ đề (topicName), Bài học / Đơn vị kiến thức (unitName), điểm phân bổ (allocatedScore) và Yêu cầu cần đạt (learningObjectives: recognition, comprehension, application) từ văn bản tài liệu. Nếu tài liệu đã có YCCĐ rõ thì giữ NGUYÊN VĂN không thêm bớt (mức không ghi để ""); nếu tài liệu là Sách giáo khoa/bài giảng thì dựa trực tiếp vào nội dung đó để viết YCCĐ phù hợp đúng môn học, lớp học, không dùng từ ngữ hàn lâm.`,
         contents: `Tài liệu "${fileName || 'Tài liệu'}" (${subject || ''} ${grade || ''}):\n\n${String(fileText).slice(0, 25000)}`,
         responseMimeType: 'application/json',
         responseSchema: {
@@ -1517,7 +1537,7 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
         contents,
         responseMimeType: 'application/json',
         responseSchema: ANALYZE_MATRIX_RESPONSE_SCHEMA,
-        preferredModel: 'gemini-2.5-flash',
+        preferredModel: 'gemini-4-carbon',
       });
 
       const parsed = safeParseJsonText(response.text || '{}', {});
@@ -1591,7 +1611,7 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
             contents,
             responseMimeType: 'application/json',
             responseSchema: schema,
-            preferredModel: 'gemini-3.1-pro-preview',
+            preferredModel: 'gemini-4-carbon',
           });
 
           const parsed = safeParseJsonText(response.text || '{}', {});
@@ -1609,7 +1629,7 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
                   contents: opts.contents,
                   responseMimeType: 'application/json',
                   responseSchema: opts.responseSchema,
-                  preferredModel: 'gemini-3.1-pro-preview',
+                  preferredModel: 'gemini-4-carbon',
                 });
                 return safeParseJsonText(r.text || '[]', []);
               },
@@ -1640,7 +1660,7 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
           systemInstruction:
             'Convert the Vietnamese school exam question or search keyword into concise English scientific keywords (3-6 words) for Wikimedia Commons image search. Return ONLY the English search query string.',
           contents: `Môn: ${subject}\nTừ khóa: ${searchQuery}\nCâu hỏi: ${qContext.slice(0, 500)}`,
-          preferredModel: 'gemini-3.1-pro-preview',
+          preferredModel: 'gemini-4-carbon',
         });
         if (resp?.text && resp.text.trim().length > 2) {
           englishQuery = resp.text.trim().replace(/^["']|["']$/g, '');
@@ -1692,7 +1712,7 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
           systemInstruction:
             'Convert the Vietnamese school exam prompt or question into concise English scientific keywords (3-6 words) for Wikimedia Commons image search. Return ONLY the English search query string.',
           contents: `Môn: ${subject}\nMô tả: ${targetPrompt}\nCâu hỏi: ${String(questionText || '').slice(0, 400)}`,
-          preferredModel: 'gemini-3.1-pro-preview',
+          preferredModel: 'gemini-4-carbon',
         });
         if (qResp?.text && qResp.text.trim().length > 2) {
           englishQuery = qResp.text.trim().replace(/^["']|["']$/g, '');

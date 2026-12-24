@@ -879,10 +879,12 @@ export function rebalanceMatrixToScoreConfig(
               (it) => it.unitName.trim().toLowerCase() === uName.toLowerCase()
             ) || existingTopicItems[uIdx];
 
+          const explicitUserCustom = uObj.learningObjectives || '';
           const effectiveCustomObj =
-            uObj.learningObjectives || matchedExisting?.customObjectivesRaw || undefined;
+            explicitUserCustom || matchedExisting?.customObjectivesRaw || undefined;
+          const isUserProvided = Boolean(effectiveCustomObj) || Boolean(matchedExisting?.userProvidedObjectives);
 
-          // Nếu người dùng mới nhập hoặc thay đổi customObjectivesRaw thì tính lại learningObjectives từ nội dung người dùng nhập
+          // Nếu người dùng mới nhập hoặc thay đổi customObjectivesRaw thì dùng nguyên văn nội dung người dùng nhập
           const shouldRecomputeFromCustom =
             Boolean(effectiveCustomObj) &&
             matchedExisting?.customObjectivesRaw !== effectiveCustomObj;
@@ -902,11 +904,13 @@ export function rebalanceMatrixToScoreConfig(
             rowScore: 0,
             topicAllocatedScore: Number(ct.allocatedScore) || 0,
             customObjectivesRaw: effectiveCustomObj,
+            userProvidedObjectives: isUserProvided || undefined,
             learningObjectives: ensureTraditionalLearningObjectives(
               {
                 unitName: uName,
                 topicName,
                 customObjectivesRaw: effectiveCustomObj,
+                userProvidedObjectives: isUserProvided || undefined,
                 learningObjectives: shouldRecomputeFromCustom
                   ? undefined
                   : matchedExisting?.learningObjectives,
@@ -919,6 +923,7 @@ export function rebalanceMatrixToScoreConfig(
       } else if (existingTopicItems.length > 0 && !isGenericSingleItem) {
         existingTopicItems.forEach((it, uIdx) => {
           const effectiveCustomObj = topicCustomObj || it.customObjectivesRaw || undefined;
+          const isUserProvided = Boolean(effectiveCustomObj) || Boolean(it.userProvidedObjectives);
           const shouldRecomputeFromCustom =
             Boolean(effectiveCustomObj) && it.customObjectivesRaw !== effectiveCustomObj;
 
@@ -935,11 +940,13 @@ export function rebalanceMatrixToScoreConfig(
             rowScore: 0,
             topicAllocatedScore: Number(ct.allocatedScore) || 0,
             customObjectivesRaw: effectiveCustomObj,
+            userProvidedObjectives: isUserProvided || undefined,
             learningObjectives: ensureTraditionalLearningObjectives(
               {
                 ...it,
                 topicName,
                 customObjectivesRaw: effectiveCustomObj,
+                userProvidedObjectives: isUserProvided || undefined,
                 learningObjectives: shouldRecomputeFromCustom ? undefined : it.learningObjectives,
               },
               subject,
@@ -951,6 +958,7 @@ export function rebalanceMatrixToScoreConfig(
         // Người dùng để trống đơn vị kiến thức -> tự động phân tích và thêm đơn vị kiến thức chuẩn GDPT 2018
         const inferredUnits = inferKnowledgeUnitsForTopic(topicName, subject, grade);
         inferredUnits.forEach((uName, uIdx) => {
+          const isUserProvided = Boolean(topicCustomObj);
           workingItems.push({
             id: `item_${topicIndex}_${uIdx + 1}_${Date.now()}_${uIdx}`,
             subSubject: ct.subSubject,
@@ -965,11 +973,13 @@ export function rebalanceMatrixToScoreConfig(
             rowScore: 0,
             topicAllocatedScore: Number(ct.allocatedScore) || 0,
             customObjectivesRaw: topicCustomObj || undefined,
+            userProvidedObjectives: isUserProvided || undefined,
             learningObjectives: ensureTraditionalLearningObjectives(
               {
                 unitName: uName,
                 topicName,
                 customObjectivesRaw: topicCustomObj || undefined,
+                userProvidedObjectives: isUserProvided || undefined,
               },
               subject,
               grade
@@ -1580,6 +1590,7 @@ export function normalizeAndSyncTraditionalMatrix(
         const inferred = inferKnowledgeUnitsForTopic(topicName, subject, grade);
         const orig = topicItems[0];
         inferred.forEach((uName, uIdx) => {
+          const isUserProvided = Boolean(topicCustomObj);
           expandedItems.push({
             ...orig,
             id: `item_${topicIndex}_${uIdx + 1}_${Date.now()}_${uIdx}`,
@@ -1594,11 +1605,13 @@ export function normalizeAndSyncTraditionalMatrix(
             advanced: uIdx === 0 ? orig.advanced : { tn: 0, tl: 0 },
             rowScore: uIdx === 0 ? orig.rowScore : 0,
             customObjectivesRaw: topicCustomObj || undefined,
+            userProvidedObjectives: isUserProvided || undefined,
             learningObjectives: ensureTraditionalLearningObjectives(
               {
                 unitName: uName,
                 topicName,
                 customObjectivesRaw: topicCustomObj || undefined,
+                userProvidedObjectives: isUserProvided || undefined,
               },
               subject,
               grade
@@ -1609,6 +1622,7 @@ export function normalizeAndSyncTraditionalMatrix(
         topicItems.forEach((it, uIdx) => {
           const unitCustomObj =
             (ct.units?.[uIdx]?.learningObjectives || topicCustomObj || it.customObjectivesRaw || '').trim();
+          const hasExplicitCustom = Boolean(unitCustomObj) || Boolean(it.userProvidedObjectives);
           expandedItems.push({
             ...it,
             id: it.id || `item_${topicIndex}_${uIdx + 1}_${Date.now()}`,
@@ -1617,12 +1631,15 @@ export function normalizeAndSyncTraditionalMatrix(
             topicName: it.topicName || topicName,
             unitCode: it.unitCode || `${topicIndex}.${uIdx + 1}`,
             customObjectivesRaw: unitCustomObj || undefined,
+            userProvidedObjectives: hasExplicitCustom || undefined,
             learningObjectives: ensureTraditionalLearningObjectives(
               {
                 ...it,
                 topicName: it.topicName || topicName,
                 customObjectivesRaw: unitCustomObj || undefined,
-                learningObjectives: it.learningObjectives,
+                userProvidedObjectives: hasExplicitCustom || undefined,
+                // Khi người dùng đã tự nhập YCCĐ, bỏ qua mọi phần thêm bớt AI sinh ra
+                learningObjectives: unitCustomObj ? undefined : it.learningObjectives,
               },
               subject,
               grade
@@ -1634,6 +1651,7 @@ export function normalizeAndSyncTraditionalMatrix(
           userUnits.length > 0 ? userUnits : inferKnowledgeUnitsForTopic(topicName, subject, grade);
         unitsToCreate.forEach((uName, uIdx) => {
           const unitCustomObj = (ct.units?.[uIdx]?.learningObjectives || topicCustomObj || '').trim();
+          const isUserProvided = Boolean(unitCustomObj);
           expandedItems.push({
             id: `item_${topicIndex}_${uIdx + 1}_${Date.now()}_${uIdx}`,
             subSubject: ct.subSubject,
@@ -1647,11 +1665,13 @@ export function normalizeAndSyncTraditionalMatrix(
             advanced: { tn: 0, tl: 0 },
             rowScore: 0,
             customObjectivesRaw: unitCustomObj || undefined,
+            userProvidedObjectives: isUserProvided || undefined,
             learningObjectives: ensureTraditionalLearningObjectives(
               {
                 unitName: uName,
                 topicName,
                 customObjectivesRaw: unitCustomObj || undefined,
+                userProvidedObjectives: isUserProvided || undefined,
               },
               subject,
               grade

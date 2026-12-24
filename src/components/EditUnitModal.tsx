@@ -79,6 +79,8 @@ export const EditUnitModal: React.FC<EditUnitModalProps> = ({
   const handleObjectiveChange = (level: 'recognition' | 'comprehension' | 'application', val: string) => {
     setFormData((prev) => ({
       ...prev,
+      userProvidedObjectives: true,
+      customObjectivesRaw: undefined,
       learningObjectives: {
         ...prev.learningObjectives,
         [level]: val,
@@ -116,14 +118,9 @@ export const EditUnitModal: React.FC<EditUnitModalProps> = ({
   };
 
   const handleApplyGDPTTemplate = async (useAI = false) => {
-    const coreInput = [
-      formData.learningObjectives?.recognition,
-      formData.learningObjectives?.comprehension,
-      formData.learningObjectives?.application,
-    ]
-      .map((s) => (s || '').trim())
-      .filter(Boolean)
-      .join('\n');
+    const coreInput = formData.userProvidedObjectives && formData.customObjectivesRaw
+      ? formData.customObjectivesRaw.trim()
+      : '';
 
     if (useAI) {
       setIsAIGenerating(true);
@@ -137,16 +134,18 @@ export const EditUnitModal: React.FC<EditUnitModalProps> = ({
             topicName: formData.topicName,
             unitName: formData.unitName,
             coreObjectives: coreInput || undefined,
+            textbookData: plan?.scoreSettings?.textbookData,
           }),
         });
         const data = apiRes.data;
         if (apiRes.ok && data?.success && data?.data) {
           setFormData((prev) => ({
             ...prev,
+            userProvidedObjectives: Boolean(coreInput) || undefined,
             learningObjectives: {
-              recognition: data.data.recognition || prev.learningObjectives.recognition || '',
-              comprehension: data.data.comprehension || prev.learningObjectives.comprehension || '',
-              application: data.data.application || prev.learningObjectives.application || '',
+              recognition: data.data.recognition ?? '',
+              comprehension: data.data.comprehension ?? '',
+              application: data.data.application ?? '',
             },
           }));
           setAppliedTemplateMsg(true);
@@ -163,6 +162,8 @@ export const EditUnitModal: React.FC<EditUnitModalProps> = ({
     const gdptObjs = generateGDPTObjectives(formData.unitName, formData.topicName, subject, grade);
     setFormData((prev) => ({
       ...prev,
+      userProvidedObjectives: false,
+      customObjectivesRaw: undefined,
       learningObjectives: gdptObjs,
     }));
     setAppliedTemplateMsg(true);

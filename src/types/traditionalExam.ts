@@ -75,6 +75,7 @@ export interface TraditionalMatrixItem {
   };
   rowScore?: number; // Điểm số của đơn vị kiến thức này
   customObjectivesRaw?: string; // Yêu cầu cần đạt gốc do người dùng tự nhập (nếu có)
+  userProvidedObjectives?: boolean; // Đánh dấu YCCĐ do người dùng trực tiếp nhập/sửa (tuyệt đối không tự ý thêm bớt)
   learningObjectives?: {
     recognition?: string;
     comprehension?: string;

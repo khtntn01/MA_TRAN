@@ -82,17 +82,28 @@ export const TraditionalSpecTable: React.FC<TraditionalSpecTableProps> = ({
   };
 
   const handleStandardizeAllObjectives = () => {
-    const updated = items.map((it) => ({
-      ...it,
-      learningObjectives: generateTraditionalGDPTObjectives(
-        it.unitName,
-        it.topicName,
-        subject,
-        grade
-      ),
-    }));
+    let preservedCount = 0;
+    const updated = items.map((it) => {
+      if (it.userProvidedObjectives || (it.customObjectivesRaw && it.customObjectivesRaw.trim().length > 0)) {
+        preservedCount += 1;
+        return it;
+      }
+      return {
+        ...it,
+        learningObjectives: generateTraditionalGDPTObjectives(
+          it.unitName,
+          it.topicName,
+          subject,
+          grade
+        ),
+      };
+    });
     onUpdateItems(autoSyncQuestionCodes(updated, subject, grade));
-    triggerNotice('✓ Đã làm mới Yêu cầu cần đạt chuẩn GDPT 2018 theo đúng tên Chủ đề & Đơn vị kiến thức!');
+    triggerNotice(
+      preservedCount > 0
+        ? `✓ Đã chuẩn hóa các mục tự động (giữ nguyên văn ${preservedCount} mục thầy/cô đã nhập)!`
+        : '✓ Đã làm mới Yêu cầu cần đạt chuẩn GDPT 2018 theo đúng tên Chủ đề & Đơn vị kiến thức!'
+    );
   };
 
   const handleQuestionCodePartChange = (
@@ -313,6 +324,11 @@ export const TraditionalSpecTable: React.FC<TraditionalSpecTableProps> = ({
                 // Chuẩn bị danh sách các dòng mức độ (sub-rows) cho từng đơn vị kiến thức trong chủ đề
                 const unitPreparedList = groupItems.map((item) => {
                   const fullObjectives = ensureTraditionalLearningObjectives(item, subject, grade);
+                  const isUserCustom = Boolean(
+                    item.userProvidedObjectives || (item.customObjectivesRaw && item.customObjectivesRaw.trim().length > 0)
+                  );
+                  const formatObj = (txt?: string) =>
+                    isUserCustom ? (txt || '').trim() : cleanLearningObjectives(txt || '');
 
                   const recTN = item.recognition?.tn || 0;
                   const recTL = item.recognition?.tl || 0;
@@ -336,7 +352,7 @@ export const TraditionalSpecTable: React.FC<TraditionalSpecTableProps> = ({
                       tn: recTN,
                       tl: recTL,
                       hasQ: hasRecQ,
-                      objectiveText: cleanLearningObjectives(fullObjectives.recognition),
+                      objectiveText: formatObj(fullObjectives.recognition),
                       labelColor: 'text-blue-900',
                       badgeClass: 'bg-blue-100 text-blue-800 border-blue-200',
                       rowTint: 'bg-blue-50/20',
@@ -347,7 +363,7 @@ export const TraditionalSpecTable: React.FC<TraditionalSpecTableProps> = ({
                       tn: compTN,
                       tl: compTL,
                       hasQ: hasCompQ,
-                      objectiveText: cleanLearningObjectives(fullObjectives.comprehension),
+                      objectiveText: formatObj(fullObjectives.comprehension),
                       labelColor: 'text-indigo-900',
                       badgeClass: 'bg-indigo-100 text-indigo-800 border-indigo-200',
                       rowTint: 'bg-indigo-50/20',
@@ -358,7 +374,7 @@ export const TraditionalSpecTable: React.FC<TraditionalSpecTableProps> = ({
                       tn: appTN,
                       tl: appTL,
                       hasQ: hasAppQ,
-                      objectiveText: cleanLearningObjectives(fullObjectives.application),
+                      objectiveText: formatObj(fullObjectives.application),
                       labelColor: 'text-amber-900',
                       badgeClass: 'bg-amber-100 text-amber-800 border-amber-200',
                       rowTint: 'bg-amber-50/20',
@@ -369,7 +385,7 @@ export const TraditionalSpecTable: React.FC<TraditionalSpecTableProps> = ({
                       tn: advTN,
                       tl: advTL,
                       hasQ: hasAdvQ,
-                      objectiveText: cleanLearningObjectives(fullObjectives.advanced),
+                      objectiveText: formatObj(fullObjectives.advanced),
                       labelColor: 'text-red-900',
                       badgeClass: 'bg-red-100 text-red-800 border-red-200',
                       rowTint: 'bg-red-50/20',
@@ -377,6 +393,11 @@ export const TraditionalSpecTable: React.FC<TraditionalSpecTableProps> = ({
                   ];
 
                   const visibleLevels = allLevels.filter((lvl) => {
+                    if (isUserCustom) {
+                      return showOnlyActiveLevels
+                        ? lvl.hasQ || lvl.objectiveText.trim().length > 0
+                        : true;
+                    }
                     if (!showOnlyActiveLevels) return true;
                     if (hasAnyQ) return lvl.hasQ;
                     return lvl.key === 'recognition' || lvl.key === 'comprehension';
@@ -628,24 +649,32 @@ export const TraditionalSpecTable: React.FC<TraditionalSpecTableProps> = ({
                             lvl.hasQ ? lvl.rowTint : 'bg-white opacity-85'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-1.5 mb-0.5">
-                            <span className={`font-bold ${lvl.labelColor}`}>{lvl.label}:</span>
-                            {lvl.hasQ && (
-                              <span
-                                className={`text-[10px] font-extrabold px-1.5 py-0.2 rounded border ${lvl.badgeClass}`}
-                              >
-                                {[
-                                  lvl.tn > 0 ? `${lvl.tn} TN` : '',
-                                  lvl.tl > 0 ? `${lvl.tl} TL` : '',
-                                ]
-                                  .filter(Boolean)
-                                  .join(' + ')}
-                              </span>
-                            )}
-                          </div>
-                          <span className="text-slate-700 font-sans text-xs block">
-                            {lvl.objectiveText}
-                          </span>
+                          {(lvl.objectiveText.trim().length > 0 || lvl.hasQ) && (
+                            <div className="flex items-center justify-between gap-1.5 mb-0.5">
+                              {lvl.objectiveText.trim().length > 0 ? (
+                                <span className={`font-bold ${lvl.labelColor}`}>{lvl.label}:</span>
+                              ) : (
+                                <span />
+                              )}
+                              {lvl.hasQ && (
+                                <span
+                                  className={`text-[10px] font-extrabold px-1.5 py-0.2 rounded border ${lvl.badgeClass}`}
+                                >
+                                  {[
+                                    lvl.tn > 0 ? `${lvl.tn} TN` : '',
+                                    lvl.tl > 0 ? `${lvl.tl} TL` : '',
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' + ')}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          {lvl.objectiveText.trim().length > 0 && (
+                            <span className="text-slate-700 font-sans text-xs block">
+                              {lvl.objectiveText}
+                            </span>
+                          )}
                         </td>
 
                         {/* 8 Cột Số câu hỏi theo mức độ nhận thức - Hiển thị đúng trên hàng của mức độ tương ứng */}

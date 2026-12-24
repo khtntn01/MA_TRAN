@@ -1,5 +1,5 @@
-export const APP_VERSION = '1.2.5';
-export const APP_RELEASE_DATE = '2026-12-23';
+export const APP_VERSION = '1.2.6';
+export const APP_RELEASE_DATE = '2026-12-25';
 export const APP_BUILD_NAME = 'BHT MATRIX • Phiên bản GDPT 2018 • Web & Windows';
 
 /**
@@ -10,6 +10,7 @@ export const APP_BUILD_NAME = 'BHT MATRIX • Phiên bản GDPT 2018 • Web & W
 export const DEFAULT_GITHUB_REPO = 'khtntn01/MA_TRAN';
 
 export const APP_CHANGELOG: string[] = [
+  'Giữ nguyên 100% nội dung Yêu cầu cần đạt (YCCĐ) người dùng đã nhập trong Bảng đặc tả (không tự ý thêm bớt); khi không nhập YCCĐ và có tải Sách giáo khoa / tài liệu chương trình, AI tự trích xuất YCCĐ đúng môn, đúng lớp bằng ngôn ngữ phổ thông (không dùng từ hàn lâm) và nâng cấp ưu tiên model Gemini 4 Carbon / Nano Banana 3.',
   'Khắc phục lỗi "Không tìm thấy đường dẫn API (POST /api/license/activate)" khi kích hoạt bản quyền bằng cơ chế tự động kết nối trực tiếp Google Sheet khi Web tĩnh hoặc server chưa khởi động lại.',
   'Tinh gọn giao diện Menu 6 (bỏ phần hướng dẫn Google Sheet kỹ thuật), giữ gọn khung Thông tin & Kích hoạt bản quyền kết nối sẵn hệ thống tác giả.',
   'Chuẩn hóa Bản đặc tả CT GDPT 2018 đúng từng môn học, khối lớp (Công nghệ 6–8, Tin học 6–9, Toán, KHTN...) và bỏ từ ngữ hàn lâm.',

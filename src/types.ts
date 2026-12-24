@@ -51,6 +51,8 @@ export interface MatrixUnitItem {
   topicName: string; // Tên Chủ đề / Chương
   unitName: string; // Nội dung / Đơn vị kiến thức
   allocatedScore?: number; // Điểm số phân bổ cho nội dung này (tổng các nội dung = totalScore)
+  customObjectivesRaw?: string; // Yêu cầu cần đạt gốc do người dùng tự nhập (nếu có)
+  userProvidedObjectives?: boolean; // Đánh dấu YCCĐ do người dùng trực tiếp nhập/sửa (tuyệt đối không tự ý thêm bớt)
   learningObjectives: LearningObjectives;
   multipleChoice: LevelDistribution; // TNKQ Nhiều lựa chọn (4 chọn 1)
   trueFalse: LevelDistribution; // TNKQ Đúng - Sai (4 ý a,b,c,d)

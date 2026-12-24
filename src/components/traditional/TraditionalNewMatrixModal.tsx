@@ -143,9 +143,11 @@ export const TraditionalNewMatrixModal: React.FC<TraditionalNewMatrixModalProps>
           advanced: { tn: 0, tl: 0 },
           rowScore: 0,
           customObjectivesRaw: userObjRaw || undefined,
-          learningObjectives: userObjRaw
-            ? parseUserCustomObjectives(userObjRaw, cleanUnitName, defaultObj, top.topicName, subject, grade)
-            : defaultObj,
+          userProvidedObjectives: Boolean(userObjRaw) || undefined,
+          learningObjectives:
+            (userObjRaw
+              ? parseUserCustomObjectives(userObjRaw, cleanUnitName, defaultObj, top.topicName, subject, grade)
+              : defaultObj) || defaultObj,
         });
       });
     });

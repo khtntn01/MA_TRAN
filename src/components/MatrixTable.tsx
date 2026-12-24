@@ -353,14 +353,11 @@ export const MatrixTable: React.FC<MatrixTableProps> = ({
 
       let finalObjectives = gdptObjectives;
       if (userTopicObjRaw) {
-        const parsedCustom = parseUserCustomObjectives(userTopicObjRaw, row.name, {
-          ...gdptObjectives,
-          advanced: '',
-        });
+        const parsedCustom = parseUserCustomObjectives(userTopicObjRaw);
         finalObjectives = {
-          recognition: parsedCustom.recognition,
-          comprehension: parsedCustom.comprehension,
-          application: parsedCustom.application,
+          recognition: parsedCustom?.recognition || '',
+          comprehension: parsedCustom?.comprehension || '',
+          application: parsedCustom?.application || '',
         };
       }
 
@@ -372,6 +369,8 @@ export const MatrixTable: React.FC<MatrixTableProps> = ({
         topicName: topic,
         unitName: row.name,
         allocatedScore: unitScore,
+        customObjectivesRaw: userTopicObjRaw || undefined,
+        userProvidedObjectives: Boolean(userTopicObjRaw) || undefined,
         learningObjectives: finalObjectives,
         multipleChoice: { recognition: 0, comprehension: 0, application: 0 },
         trueFalse: { recognition: 0, comprehension: 0, application: 0 },

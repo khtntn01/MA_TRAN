@@ -294,16 +294,17 @@ function getModelThinkingConfig(model: string): any {
 }
 
 const STRONGEST_GEMINI_MODELS = [
-  'gemini-3.1-pro-preview',
+  'gemini-4-carbon',
+  'gemini-4-neon',
+  'gemini-4-hydrogen',
   'gemini-3.8-flash',
-  'gemini-3.6-flash',
+  'gemini-3.1-pro-preview',
   'gemini-2.5-flash',
-  'gemini-3.1-flash-lite',
 ];
 
 async function callGeminiWithFallback(ai: GoogleGenAI, options: GeminiCallOptions) {
   // Ưu tiên sử dụng các model mới nhất, mạnh nhất để phân tích và tạo kết quả chính xác
-  const preferred = options.preferredModel || 'gemini-3.1-pro-preview';
+  const preferred = options.preferredModel || 'gemini-4-carbon';
   const modelsToTry = [preferred, ...STRONGEST_GEMINI_MODELS].filter(
     (m, i, a) => Boolean(m) && a.indexOf(m) === i
   );
@@ -915,7 +916,7 @@ app.post('/api/verify-api-key', async (req, res) => {
     }
     const ai = getGenAI(customKey);
     const response = await callGeminiWithFallback(ai, {
-      preferredModel: 'gemini-3.8-flash',
+      preferredModel: 'gemini-4-carbon',
       contents: 'Ping: trả về duy nhất chữ "PONG".',
     });
     return res.json({
@@ -971,9 +972,11 @@ CẤU TRÚC ĐỀ THEO CÔNG VĂN 7991/BGDĐT-GDTrH:
    - Tổng điểm toàn đề: 10,0 điểm (100%).
 
 Yêu cầu cần đạt trong Bản đặc tả:
-- NẾU GIÁO VIÊN NHẬP YÊU CẦU CẦN ĐẠT CỐT LÕI: Ngoài việc giữ nguyên đầy đủ những yêu cầu cần đạt cốt lõi mà người dùng đã nhập, AI BẮT BUỘC dựa vào những yêu cầu cần đạt cốt lõi đó kết hợp với các mức độ nhận thức (Nhận biết, Thông hiểu, Vận dụng), tên đơn vị kiến thức (unitName) và tên chủ đề (topicName) để SUY NGHĨ, PHÁT TRIỂN VÀ BỔ SUNG các yêu cầu cần đạt phù hợp với nội dung từng mức độ của đơn vị kiến thức và chủ đề đó.
-- BẮT BUỘC phải có ĐẦY ĐỦ tất cả các mức độ nhận thức: Nhận biết (- ...), Thông hiểu (- ...), Vận dụng (- ...). TUYỆT ĐỐI KHÔNG ĐƯỢC BỎ TRỐNG bất kỳ mức độ nhận thức nào, đặc biệt khi có câu hỏi ở mức độ Thông hiểu, Vận dụng, Vận dụng cao thì phần Yêu cầu cần đạt BẮT BUỘC phải ghi đầy đủ nội dung yêu cầu cần đạt của các mức độ đó.
-- Đúng chuẩn cần đạt của CT GDPT 2018 cho môn học và lớp được yêu cầu; dùng ngôn ngữ phổ thông cụ thể, dễ hiểu theo SGK hiện hành (cấm dùng từ ngữ hàn lâm, trừu tượng, quá cấp độ hoặc nhầm sang môn/lớp khác).
+- ĐỐI VỚI CHỦ ĐỀ / ĐƠN VỊ KIẾN THỨC MÀ GIÁO VIÊN ĐÃ NHẬP NỘI DUNG YÊU CẦU CẦN ĐẠT: TUYỆT ĐỐI GIỮ NGUYÊN NGUYÊN VĂN nội dung giáo viên đã nhập, KHÔNG ĐƯỢC TỰ Ý THÊM, BỚT hay viết lại nội dung bảng đặc tả yêu cầu cần đạt đó.
+- ĐỐI VỚI CHỦ ĐỀ / ĐƠN VỊ KIẾN THỨC MÀ GIÁO VIÊN KHÔNG NHẬP YÊU CẦU CẦN ĐẠT:
+  + Nếu giáo viên có tải lên file Sách giáo khoa hoặc tài liệu chứa Yêu cầu cần đạt (textbookData): BẮT BUỘC dựa trực tiếp vào nội dung tài liệu đó để viết Bản đặc tả có Yêu cầu cần đạt phù hợp ĐÚNG môn học, khối lớp và từng bài học/chủ đề.
+  + Đầy đủ các mức độ nhận thức (Nhận biết, Thông hiểu, Vận dụng) tương ứng với câu hỏi trong Ma trận.
+  + Dùng ngôn ngữ phổ thông cụ thể, rõ ràng, sát SGK hiện hành — TUYỆT ĐỐI KHÔNG dùng từ ngữ hàn lâm, trừu tượng, quá cấp độ hoặc nhầm sang môn/lớp khác.
 - Ghi rõ số câu hỏi và mã định danh câu / năng lực (ví dụ: "(1)", "(C1, NL1)").
 
 ${buildStrictCurriculumLockInstruction(subject, grade)}
@@ -1128,34 +1131,51 @@ app.post('/api/generate-gdpt-objectives', async (req, res) => {
       return res.status(400).json({ error: 'Tên bài học hoặc chủ đề không được để trống' });
     }
 
-    const ai = getGenAI(getApiKeyFromReq(req));
     const cleanCore = typeof coreObjectives === 'string' ? coreObjectives.trim() : '';
+
+    // Nếu người dùng đã tự nhập YCCĐ cho chủ đề/bài học -> bảo toàn nguyên văn 100%, tuyệt đối không tự ý thêm bớt
+    if (cleanCore) {
+      const guardedDirect = includeAdvanced
+        ? ensureTraditionalLearningObjectives(
+            { unitName: unitName || '', topicName: topicName || '', customObjectivesRaw: cleanCore, userProvidedObjectives: true },
+            subject || '',
+            grade || ''
+          )
+        : ensureCV7991LearningObjectives(
+            { unitName: unitName || '', topicName: topicName || '', customObjectivesRaw: cleanCore, userProvidedObjectives: true },
+            subject || '',
+            grade || ''
+          );
+      return res.json({
+        success: true,
+        data: guardedDirect,
+      });
+    }
+
+    const ai = getGenAI(getApiKeyFromReq(req));
 
     const systemPrompt = `Bạn là chuyên gia thẩm định chương trình giáo dục phổ thông Việt Nam (Chương trình GDPT 2018 theo Thông tư 32/2018/TT-BGDĐT và Công văn 7991/BGDĐT-GDTrH của Bộ GD&ĐT).
 Nhiệm vụ của bạn là xây dựng Yêu cầu cần đạt (Bản đặc tả đề kiểm tra) CHÍNH XÁC cho đúng môn học, đúng khối lớp, đúng đơn vị kiến thức (bài học) và chủ đề được yêu cầu.
 
 QUY TẮC BẮT BUỘC:
-1. Nội dung phải hoàn toàn chính xác theo chuẩn kiến thức, kĩ năng của CT GDPT 2018 môn học "${subject || ''}" LỚP "${grade || ''}" (các bộ SGK hiện hành: Kết nối tri thức, Chân trời sáng tạo, Cánh diều). TUYỆT ĐỐI KHÔNG lấy YCCĐ của khối lớp khác, môn học khác hoặc bài học khác. Viết bằng ngôn ngữ phổ thông gần gũi, dễ hiểu theo chuẩn CT GDPT 2018 — CẤM văn phong hàn lâm, đại học hay sáo rỗng.
+1. NẾU CÓ TÀI LIỆU SÁCH GIÁO KHOA HOẶC FILE CHỨA YÊU CẦU CẦN ĐẠT ĐÍNH KÈM (textbookData): BẮT BUỘC đọc kĩ và dựa trực tiếp vào nội dung tài liệu đó để viết Yêu cầu cần đạt phù hợp ĐÚNG môn học "${subject || ''}" LỚP "${grade || ''}".
+2. Nội dung phải chính xác theo chuẩn CT GDPT 2018 môn học "${subject || ''}" LỚP "${grade || ''}" (Kết nối tri thức, Chân trời sáng tạo, Cánh diều). TUYỆT ĐỐI KHÔNG lấy YCCĐ của khối lớp khác, môn học khác hoặc bài học khác. Viết bằng ngôn ngữ phổ thông gần gũi, dễ hiểu — CẤM TỪ NGỮ HÀN LÂM, đại học hay sáo rỗng.
 ${buildStrictCurriculumLockInstruction(subject || '', grade || '')}
-2. NẾU NGƯỜI DÙNG ĐÃ NHẬP YÊU CẦU CẦN ĐẠT CỐT LÕI:
-   - BẮT BUỘC GIỮ NGUYÊN và đưa đầy đủ các yêu cầu cần đạt cốt lõi mà người dùng đã nhập vào đúng mức độ nhận thức tương ứng.
-   - ĐỒNG THỜI, dựa vào chính những yêu cầu cần đạt cốt lõi đó, kết hợp với nội dung của từng mức độ nhận thức, đơn vị kiến thức ("${unitName || ''}") và chủ đề ("${topicName || ''}"), hãy SUY NGHĨ VÀ PHÁT TRIỂN THÊM các yêu cầu cần đạt phù hợp cho đầy đủ tất cả các mức độ nhận thức.
 3. Phân chia rõ ràng các cấp độ nhận thức theo CT GDPT 2018 và Bộ GD&ĐT:
    - recognition (Nhận biết): Dùng các động từ cụ thể như 'Nêu được...', 'Kể tên được...', 'Nhận biết được...', 'Phát biểu được...', 'Chỉ ra được...', 'Xác định được...'.
    - comprehension (Thông hiểu): Dùng các động từ cụ thể như 'Giải thích được vì sao...', 'Phân biệt được...', 'So sánh được...', 'Trình bày được...', 'Mô tả được...'.
    - application (Vận dụng): Dùng các động từ cụ thể như 'Vận dụng được...', 'Tính được...', 'Thực hành/Làm bài tập được...', 'Liên hệ giải thích tình huống thực tế gần gũi...'.
    ${includeAdvanced ? "- advanced (Vận dụng cao): Dùng các động từ cụ thể vừa sức khối lớp như 'Vận dụng linh hoạt kiến thức để giải quyết tình huống thực tế mới...', 'Đề xuất cách làm/phương án phù hợp...'." : ''}
-4. Trả về định dạng JSON. Mỗi trường là các gạch đầu dòng '- ...', tuyệt đối không để trống bất kỳ mức độ nào.`;
+4. Trả về định dạng JSON. Mỗi trường là các gạch đầu dòng '- ', tuyệt đối không để trống bất kỳ mức độ nào.`;
 
     const textbookNote = buildTextbookReferenceInstruction(textbookData, subject || '', grade || '');
-    const userPrompt = `Hãy suy nghĩ và viết Yêu cầu cần đạt chuẩn CT GDPT 2018 theo từng mức độ nhận thức cho:
+    const userPrompt = `Hãy phân tích và viết Yêu cầu cần đạt chuẩn CT GDPT 2018 theo từng mức độ nhận thức cho:
 - Môn học: ${subject || 'Khoa học tự nhiên'}
 - Khối lớp: ${grade || 'Lớp 7'}
 - Chủ đề: ${topicName || 'Chủ đề bài học'}
-- Đơn vị kiến thức / Bài học: ${unitName || topicName}
-${cleanCore ? `- Yêu cầu cần đạt cốt lõi người dùng đã nhập (BẮT BUỘC giữ nguyên các ý cốt lõi này VÀ dựa vào đó suy nghĩ phát triển thêm YCCĐ phù hợp cho từng mức độ nhận thức theo đơn vị kiến thức & chủ đề trên):\n${cleanCore}` : ''}${textbookNote ? `\n\n${textbookNote}` : ''}
+- Đơn vị kiến thức / Bài học: ${unitName || topicName}${textbookNote ? `\n\n${textbookNote}` : ''}
 
-Yêu cầu xuất ra JSON tuân thủ đúng nội dung đơn vị kiến thức, môn học, khối lớp và sách giáo khoa này.`;
+Yêu cầu xuất ra JSON tuân thủ đúng nội dung sách giáo khoa/tài liệu đính kèm (nếu có), đúng môn học, khối lớp và dùng ngôn ngữ phổ thông không hàn lâm.`;
 
     const schemaProperties: Record<string, any> = {
       recognition: { type: Type.STRING, description: 'Yêu cầu cần đạt mức Nhận biết' },
@@ -1215,16 +1235,13 @@ app.post('/api/parse-curriculum-file', async (req, res) => {
     const ai = getGenAI(getApiKeyFromReq(req));
 
     const systemPrompt = `Bạn là trợ lí chuyên gia giáo dục của Bộ GD&ĐT Việt Nam theo Chương trình GDPT 2018 (CV 7991/BGDĐT-GDTrH).
-Nhiệm vụ: Trích xuất và cấu trúc hóa toàn bộ các Chủ đề, Bài học / Nội dung kiến thức và Yêu cầu cần đạt (YCCĐ) theo 3 mức độ nhận thức (Nhận biết, Thông hiểu, Vận dụng) từ văn bản tài liệu Word/Excel do giáo viên tải lên.
+Nhiệm vụ: Trích xuất và cấu trúc hóa các Chủ đề, Bài học / Nội dung kiến thức và Yêu cầu cần đạt (YCCĐ) theo các mức độ nhận thức (Nhận biết, Thông hiểu, Vận dụng) từ tài liệu do giáo viên tải lên (${subject ? `Môn: ${subject}` : ''} ${grade ? `Lớp: ${grade}` : ''}).
 
-QUY TẮC:
+QUY TẮC BẮT BUỘC:
 1. Trích xuất chính xác tên Chủ đề (topicName) và tên từng Bài học / Đơn vị kiến thức (unitName).
-2. Với mỗi bài học, trích xuất hoặc cấu trúc lại YCCĐ thành 3 mức độ:
-   - recognition: các gạch đầu dòng '- ...' mức Nhận biết
-   - comprehension: các gạch đầu dòng '- ...' mức Thông hiểu
-   - application: các gạch đầu dòng '- ...' mức Vận dụng
-3. Nếu tài liệu có ghi điểm số hoặc số tiết tương ứng, hãy trích xuất vào allocatedScore (số thập phân, ví dụ 1.5, 2.0).
-4. Giữ nguyên tính xác thực của tài liệu giáo viên đưa vào.`;
+2. NẾU TÀI LIỆU ĐÃ CÓ SẴN NỘI DUNG YÊU CẦU CẦN ĐẠT cho từng chủ đề/bài học: BẮT BUỘC giữ NGUYÊN VĂN nội dung YCCĐ đó (đặt vào recognition/comprehension/application tương ứng), TUYỆT ĐỐI KHÔNG tự ý thêm bớt hoặc viết lại. Mức độ nào trong tài liệu không ghi thì để chuỗi rỗng "".
+3. NẾU TÀI LIỆU LÀ SÁCH GIÁO KHOA / BÀI GIẢNG CHƯA GHI SẴN BẢNG YCCĐ: Hãy dựa trực tiếp vào nội dung kiến thức trong tài liệu đó kết hợp chuẩn CT GDPT 2018 đúng môn "${subject || ''}" lớp "${grade || ''}" để viết Yêu cầu cần đạt phù hợp bằng ngôn ngữ phổ thông cụ thể, dễ hiểu — TUYỆT ĐỐI KHÔNG dùng từ ngữ hàn lâm.
+4. Nếu tài liệu có ghi điểm số hoặc số tiết tương ứng, trích xuất vào allocatedScore (số thập phân, ví dụ 1.5, 2.0).`;
 
     const userPrompt = `Hãy trích xuất danh sách Chủ đề, Bài học và Yêu cầu cần đạt từ tài liệu "${fileName || 'Tài liệu'}" (${subject || ''} ${grade || ''}):
 
@@ -1373,7 +1390,7 @@ async function extractTextbookBufferServer(
         if (opts.apiKey || process.env.GEMINI_API_KEY) {
           const ai = getGenAI(opts.apiKey || '');
           const ocrRes = await callGeminiWithFallback(ai, {
-            preferredModel: 'gemini-3.1-pro-preview',
+            preferredModel: 'gemini-4-carbon',
             contents: [
               {
                 inlineData: {
@@ -1889,7 +1906,7 @@ Hãy nhận diện:
           },
           required: ['summary', 'totalEstimatedQuestions', 'partCounts', 'cleanExamText'],
         },
-        preferredModel: 'gemini-3.1-pro-preview',
+        preferredModel: 'gemini-4-carbon',
       });
 
       const parsedAnalysis = safeParseAiJson(response.text, {});
@@ -2067,7 +2084,7 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
         hasPart3: parsedOrig.hasPart3,
         hasPart4: parsedOrig.hasPart4,
       }),
-      preferredModel: 'gemini-3.1-pro-preview',
+      preferredModel: 'gemini-4-carbon',
     });
 
     const rawData = safeParseAiJson(response.text, []);
@@ -2110,7 +2127,7 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
               contents: opts.contents,
               responseMimeType: 'application/json',
               responseSchema: opts.responseSchema,
-              preferredModel: 'gemini-3.1-pro-preview',
+              preferredModel: 'gemini-4-carbon',
             });
             return safeParseAiJson(r.text, []);
           },
@@ -2579,7 +2596,7 @@ Hãy biên soạn đề kiểm tra MÃ ĐỀ: ${code} kèm đáp án chi tiết 
         contents: buildContentsWithTextbookPdf(userPrompt, textbookData),
         responseMimeType: 'application/json',
         responseSchema: examSchema,
-        preferredModel: 'gemini-3.1-pro-preview',
+        preferredModel: 'gemini-4-carbon',
       });
 
       const parsedExam = safeParseAiJson(response.text, {});
@@ -2618,7 +2635,7 @@ Hãy biên soạn đề kiểm tra MÃ ĐỀ: ${code} kèm đáp án chi tiết 
               contents: opts.contents,
               responseMimeType: 'application/json',
               responseSchema: opts.responseSchema,
-              preferredModel: 'gemini-3.1-pro-preview',
+              preferredModel: 'gemini-4-carbon',
             });
             return safeParseAiJson(r.text, []);
           },
@@ -2696,7 +2713,7 @@ Hãy tạo lại mã SVG đẹp, chuẩn xác, đầy đủ chi tiết đúng th
       contents: prompt,
       responseMimeType: 'application/json',
       responseSchema: schema,
-      preferredModel: 'gemini-3.1-pro-preview',
+      preferredModel: 'gemini-4-carbon',
     });
 
     const parsed = safeParseAiJson(response.text, {});
@@ -2832,22 +2849,22 @@ CÁC NGUYÊN TẮC BẮT BUỘC TUÂN THỦ:
      * Vận dụng cao: ~${ratioAdvancedApplication}%
    - LƯU Ý BẮT BUỘC VỀ PHÂN BỔ CÂU HỎI Ở CÁC MỨC ĐỘ: Mọi mức độ nhận thức có tỉ lệ > 0% (Nhận biết, Thông hiểu, Vận dụng, Vận dụng cao) ĐỀU BẮT BUỘC PHẢI CÓ CÂU HỎI TRONG BẢNG MA TRẬN (tổng số câu ở mỗi mức độ phải >= 1), TUYỆT ĐỐI KHÔNG ĐỂ BẢNG MA TRẬN CÓ MỨC ĐỘ NÀO LẠI KHÔNG CÓ CÂU HỎI NÀO (0 CÂU).
 
-3. BẢN ĐẶC TẢ CHI TIẾT & YÊU CẦU CẦN ĐẠT (BẮT BUỘC ĐẦY ĐỦ CẢ 4 MỨC ĐỘ NHẬN THỨC):
-   - NẾU NGƯỜI DÙNG ĐÃ NHẬP NỘI DUNG "YÊU CẦU CẦN ĐẠT" (YCCĐ CỐT LÕI) CHO CHỦ ĐỀ / ĐƠN VỊ KIẾN THỨC:
-     + Ngoài việc GIỮ NGUYÊN những yêu cầu cần đạt cốt lõi mà người dùng đã nhập, AI BẮT BUỘC dựa vào những yêu cầu cần đạt cốt lõi đó kết hợp với từng mức độ nhận thức (Nhận biết, Thông hiểu, Vận dụng, Vận dụng cao), tên đơn vị kiến thức (unitName) và tên chủ đề (topicName) để SUY NGHĨ, PHÂN TÍCH VÀ PHÁT TRIỂN các yêu cầu cần đạt phù hợp với nội dung từng mức độ theo đúng đơn vị kiến thức và chủ đề đó!
+3. BẢN ĐẶC TẢ CHI TIẾT & YÊU CẦU CẦN ĐẠT:
+   - ĐỐI VỚI CHỦ ĐỀ / ĐƠN VỊ KIẾN THỨC MÀ NGƯỜI DÙNG ĐÃ NHẬP NỘI DUNG "YÊU CẦU CẦN ĐẠT":
+     + BẮT BUỘC GIỮ NGUYÊN NGUYÊN VĂN 100% nội dung yêu cầu cần đạt bảng đặc tả mà người dùng đã nhập, TUYỆT ĐỐI KHÔNG ĐƯỢC TỰ Ý THÊM, BỚT HAY VIẾT LẠI! Nếu người dùng chỉ nhập cho 1 phần/mức độ hoặc nhập dạng đoạn chung thì giữ nguyên đúng nội dung đó, không bịa thêm ở các mức khác.
+   - ĐỐI VỚI CHỦ ĐỀ / ĐƠN VỊ KIẾN THỨC MÀ NGƯỜI DÙNG KHÔNG NHẬP YÊU CẦU CẦN ĐẠT:
+     + NẾU CÓ FILE SÁCH GIÁO KHOA HOẶC TÀI LIỆU CHỨA YÊU CẦU CẦN ĐẠT TẢI LÊN (textbookData): BẮT BUỘC dựa trực tiếp vào nội dung tài liệu đó để viết Bản đặc tả có Yêu cầu cần đạt phù hợp ĐÚNG với nội dung môn học "${subject}", lớp học "${grade}", đơn vị kiến thức và chủ đề!
+     + Cột "Yêu cầu cần đạt" (learningObjectives): có đầy đủ nội dung cho cả 4 mức độ nhận thức tương ứng:
+       * recognition (Nhận biết): ghi trực tiếp yêu cầu cần đạt cụ thể '- Nêu được... / Kể tên được... / Nhận biết được...' (ngôn ngữ phổ thông dễ hiểu, CẤM từ ngữ hàn lâm hay nhầm môn/lớp)
+       * comprehension (Thông hiểu): '- Giải thích được... / Phân biệt được... / So sánh được... / Trình bày được...'
+       * application (Vận dụng): '- Vận dụng được... / Tính được... / Thực hiện được...'
+       * advanced (Vận dụng cao): '- Vận dụng linh hoạt kiến thức để giải quyết tình huống thực tế mới... / Đề xuất cách làm, giải pháp phù hợp...'
    - CẢNH BÁO QUAN TRỌNG: TUYỆT ĐỐI KHÔNG GHI NHỮNG CÂU DẪN CHUNG CHUNG kiểu như:
      * "Nhận biết, nêu được các kiến thức trọng tâm theo yêu cầu cần đạt: ..."
      * "Hiểu, giải thích và phân tích được các nội dung theo yêu cầu cần đạt: ..."
      * "Vận dụng giải bài tập và xử lí tình huống thực tế theo yêu cầu cần đạt: ..."
      * "Vận dụng cao giải quyết tình huống thực tiễn về: ..."
-     Không cần ghi những câu dẫn đó mà GHI LUÔN TRỰC TIẾP các yêu cầu cần đạt cụ thể phù hợp với nội dung đơn vị kiến thức và chủ đề!
-   - Cột "Yêu cầu cần đạt" (learningObjectives): BẮT BUỘC PHẢI CÓ ĐẦY ĐỦ NỘI DUNG CHO CẢ 4 MỨC ĐỘ NHẬN THỨC:
-     * recognition (Nhận biết): ghi trực tiếp yêu cầu cần đạt cụ thể bằng gạch đầu dòng '- Nêu được... / Kể tên được... / Nhận biết được...' (dùng ngôn ngữ phổ thông dễ hiểu, cấm văn phong hàn lâm hay nhầm môn/lớp)
-     * comprehension (Thông hiểu): ghi trực tiếp yêu cầu cần đạt cụ thể bằng gạch đầu dòng '- Giải thích được... / Phân biệt được... / So sánh được... / Trình bày được...'
-     * application (Vận dụng): ghi trực tiếp yêu cầu cần đạt cụ thể bằng gạch đầu dòng '- Vận dụng được... / Tính được... / Thực hiện được...'
-     * advanced (Vận dụng cao): ghi trực tiếp yêu cầu cần đạt cụ thể vừa sức khối lớp bằng gạch đầu dòng '- Vận dụng linh hoạt kiến thức để giải quyết tình huống thực tế mới... / Đề xuất cách làm, giải pháp phù hợp...'
-     TUYỆT ĐỐI KHÔNG ĐƯỢC ĐỂ TRỐNG BẤT KỲ MỨC ĐỘ NÀO (đặc biệt khi "Số câu hỏi theo mức độ nhận thức" có câu hỏi ở mức Thông hiểu, Vận dụng, Vận dụng cao thì phần "Yêu cầu cần đạt" BẮT BUỘC phải có đầy đủ nội dung các mức độ đó!).
-   - Mỗi yêu cầu cần đạt phải xuống dòng bằng dấu gạch đầu dòng '- '. TUYỆT ĐỐI KHÔNG GHI CÁC MÃ THAM CHIẾU CHƯƠNG TRÌNH như (8.1.1.1e; 8.1.1.1f), (8.1.1.3a; 8.1.1.3b), [8.1.2a]... Chỉ ghi rõ nội dung kiến thức, kĩ năng.
+   - Mỗi yêu cầu cần đạt phải xuống dòng gọn gàng bằng dấu gạch đầu dòng '- '. TUYỆT ĐỐI KHÔNG GHI CÁC MÃ THAM CHIẾU CHƯƠNG TRÌNH như (8.1.1.1e; 8.1.1.1f), [8.1.2a] vào nội dung AI tự sinh.
    - Cột "Mã câu hỏi" (questionCodes): Điền ĐÚNG VÀ ĐỦ mã câu hỏi theo đúng số lượng câu hỏi trong ma trận (ví dụ: nếu mức Nhận biết có 2 câu TN thì ghi "C1, C2" - đủ 2 mã cho 2 câu, nếu 1 câu TL thì ghi "C29"). Tuyệt đối không để trống hoặc ghi thiếu mã câu.${examPaperRule}
 
 Trả về kết quả bằng định dạng JSON chính xác theo schema.`;
@@ -2877,7 +2894,7 @@ Trả về kết quả bằng định dạng JSON chính xác theo schema.`;
           unitsStr = `\n     + Các đơn vị kiến thức: ${ct.unitName.trim()}`;
         }
         const userObjStr = ct.learningObjectives && String(ct.learningObjectives).trim().length > 0
-          ? `\n     + YÊU CẦU CẦN ĐẠT CỐT LÕI DO NGƯỜI DÙNG NHẬP (BẮT BUỘC giữ nguyên các YCCĐ cốt lõi này VÀ dựa vào đó suy nghĩ, phát triển đầy đủ YCCĐ phù hợp cho cả 4 mức độ Nhận biết, Thông hiểu, Vận dụng, Vận dụng cao theo từng đơn vị kiến thức và chủ đề "${ct.topicName}"): ${String(ct.learningObjectives).trim()}`
+          ? `\n     + YÊU CẦU CẦN ĐẠT DO NGƯỜI DÙNG NHẬP CHO CHỦ ĐỀ NÀY (TUYỆT ĐỐI GIỮ NGUYÊN NGUYÊN VĂN 100%, KHÔNG ĐƯỢC TỰ Ý THÊM BỚT HAY VIẾT LẠI): ${String(ct.learningObjectives).trim()}`
           : '';
         const suggestedUnits = unitsStr.length === 0 ? inferKnowledgeUnitsForTopic(ct.topicName || `Chủ đề ${idx + 1}`, subject, grade) : [];
         return `Chủ đề ${idx + 1}: "${ct.topicName}" - Điểm tổng của chủ đề: ${ct.allocatedScore} điểm.${
@@ -3086,7 +3103,7 @@ ${topicsPrompt}
       contents: buildContentsWithTextbookPdf(userPrompt, textbookData),
       responseMimeType: 'application/json',
       responseSchema: schema,
-      preferredModel: 'gemini-3.1-pro-preview',
+      preferredModel: 'gemini-4-carbon',
     });
 
     const parsedData = safeParseAiJson(response.text, {});
@@ -3176,7 +3193,7 @@ ${topicsPrompt}
             contents: opts.contents,
             responseMimeType: 'application/json',
             responseSchema: opts.responseSchema,
-            preferredModel: 'gemini-3.1-pro-preview',
+            preferredModel: 'gemini-4-carbon',
           });
           return safeParseAiJson(r.text, []);
         },
@@ -3377,7 +3394,7 @@ LƯU Ý BẮT BUỘC:
       contents: buildContentsWithTextbookPdf(userPrompt, textbookData),
       responseMimeType: 'application/json',
       responseSchema: examPaperSchema,
-      preferredModel: 'gemini-3.1-pro-preview',
+      preferredModel: 'gemini-4-carbon',
     });
 
     const rawParsedData = safeParseAiJson(response.text, {});
@@ -3411,7 +3428,7 @@ LƯU Ý BẮT BUỘC:
           contents: opts.contents,
           responseMimeType: 'application/json',
           responseSchema: opts.responseSchema,
-          preferredModel: 'gemini-3.1-pro-preview',
+          preferredModel: 'gemini-4-carbon',
         });
         return safeParseAiJson(r.text, []);
       },
@@ -3521,7 +3538,7 @@ ${JSON.stringify((essayQuestions || []).map((q: any) => ({
       contents: userPrompt,
       responseMimeType: 'application/json',
       responseSchema: solveSchema,
-      preferredModel: 'gemini-3.1-pro-preview',
+      preferredModel: 'gemini-4-carbon',
     });
 
     const parsedData = safeParseAiJson(response.text, {});
@@ -3630,7 +3647,7 @@ app.post('/api/analyze-uploaded-matrix', async (req, res) => {
       contents,
       responseMimeType: 'application/json',
       responseSchema: ANALYZE_MATRIX_RESPONSE_SCHEMA,
-      preferredModel: 'gemini-3.1-pro-preview',
+      preferredModel: 'gemini-4-carbon',
     });
 
     const parsed = safeParseAiJson(response.text, {});
@@ -3726,7 +3743,7 @@ app.post('/api/generate-exam-from-uploaded-matrix', async (req, res) => {
           contents,
           responseMimeType: 'application/json',
           responseSchema: schema,
-          preferredModel: 'gemini-3.1-pro-preview',
+          preferredModel: 'gemini-4-carbon',
         });
 
         const parsed = safeParseAiJson(response.text, {});
@@ -3744,7 +3761,7 @@ app.post('/api/generate-exam-from-uploaded-matrix', async (req, res) => {
                 contents: opts.contents,
                 responseMimeType: 'application/json',
                 responseSchema: opts.responseSchema,
-                preferredModel: 'gemini-3.1-pro-preview',
+                preferredModel: 'gemini-4-carbon',
               });
               return safeParseAiJson(r.text, []);
             },
@@ -3792,7 +3809,7 @@ app.post('/api/search-educational-images', async (req, res) => {
         systemInstruction:
           'You convert Vietnamese school exam questions or descriptions into concise English scientific search keywords (3-6 words) for Wikimedia Commons image search. Return ONLY the English search query string, no quotes or explanation.',
         contents: `Môn học: ${subject || 'Khoa học tự nhiên'}\nTừ khóa người dùng: ${searchQuery}\nCâu hỏi: ${qContext.slice(0, 600)}`,
-        preferredModel: 'gemini-3.8-flash',
+        preferredModel: 'gemini-4-carbon',
       });
       if (resp?.text && resp.text.trim().length > 2) {
         englishQuery = resp.text.trim().replace(/^["']|["']$/g, '');
@@ -3851,7 +3868,7 @@ app.post('/api/generate-question-image', async (req, res) => {
         systemInstruction:
           'Convert the Vietnamese school exam prompt or question into concise English scientific keywords (3-6 words) for Wikimedia Commons image search. Return ONLY the English search query string.',
         contents: `Môn: ${subject}\nMô tả: ${targetPrompt}\nCâu hỏi: ${String(questionText || '').slice(0, 400)}`,
-        preferredModel: 'gemini-3.1-pro-preview',
+        preferredModel: 'gemini-4-carbon',
       });
       if (qResp?.text && qResp.text.trim().length > 2) {
         englishQuery = qResp.text.trim().replace(/^["']|["']$/g, '');

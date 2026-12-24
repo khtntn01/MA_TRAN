@@ -66,24 +66,45 @@ export const SpecificationTable: React.FC<SpecificationTableProps> = ({
     }, 100);
   };
 
-  // Chuẩn hóa toàn bộ YCCĐ theo đúng môn và lớp hiện tại
+  // Chuẩn hóa toàn bộ YCCĐ theo đúng môn và lớp hiện tại (bảo toàn 100% YCCĐ do người dùng tự nhập)
   const handleStandardizeAllObjectives = () => {
-    const updatedItems = plan.items.map((it) => ({
-      ...it,
-      learningObjectives: generateGDPTObjectives(
-        it.unitName,
-        it.topicName,
-        plan.titleInfo.subject,
-        plan.titleInfo.grade
-      ),
-    }));
+    let preservedCount = 0;
+    const updatedItems = plan.items.map((it) => {
+      if (it.userProvidedObjectives || (it.customObjectivesRaw && it.customObjectivesRaw.trim().length > 0)) {
+        preservedCount += 1;
+        return it;
+      }
+      return {
+        ...it,
+        learningObjectives: generateGDPTObjectives(
+          it.unitName,
+          it.topicName,
+          plan.titleInfo.subject,
+          plan.titleInfo.grade
+        ),
+      };
+    });
     onUpdatePlan({ ...plan, items: updatedItems });
-    setStandardizedNotice('Đã cập nhật chuẩn hóa YCCĐ cho toàn bộ bài học theo CT GDPT 2018!');
-    setTimeout(() => setStandardizedNotice(null), 3000);
+    setStandardizedNotice(
+      preservedCount > 0
+        ? `Đã chuẩn hóa các mục còn lại theo CT GDPT 2018 (giữ nguyên văn ${preservedCount} mục thầy/cô đã nhập)!`
+        : 'Đã cập nhật chuẩn hóa YCCĐ cho toàn bộ bài học theo CT GDPT 2018!'
+    );
+    setTimeout(() => setStandardizedNotice(null), 3500);
   };
 
   // Chuẩn hóa một bài học cụ thể
   const handleStandardizeSingleItem = (targetItem: MatrixUnitItem) => {
+    if (
+      targetItem.userProvidedObjectives ||
+      (targetItem.customObjectivesRaw && targetItem.customObjectivesRaw.trim().length > 0)
+    ) {
+      setStandardizedNotice(
+        `Mục "${targetItem.unitName}" đang giữ nguyên văn YCCĐ thầy/cô đã nhập. Vào nút Sửa để điều chỉnh nếu cần.`
+      );
+      setTimeout(() => setStandardizedNotice(null), 3500);
+      return;
+    }
     const updatedObjectives = generateGDPTObjectives(
       targetItem.unitName,
       targetItem.topicName,
@@ -219,10 +240,20 @@ export const SpecificationTable: React.FC<SpecificationTableProps> = ({
         (item.essay?.application || 0) >
       0;
 
+    const isUserCustom = Boolean(
+      item.userProvidedObjectives || (item.customObjectivesRaw && item.customObjectivesRaw.trim().length > 0)
+    );
+    const fullObj = ensureCV7991LearningObjectives(item, plan.titleInfo.subject, plan.titleInfo.grade);
     const lvls: CVLevelKey[] = [];
-    if (showRec || hasRecQ) lvls.push('recognition');
-    if (showComp || hasCompQ) lvls.push('comprehension');
-    if (showApp || hasAppQ) lvls.push('application');
+    if (isUserCustom) {
+      if (hasRecQ || fullObj.recognition.trim().length > 0) lvls.push('recognition');
+      if (hasCompQ || fullObj.comprehension.trim().length > 0) lvls.push('comprehension');
+      if (hasAppQ || fullObj.application.trim().length > 0) lvls.push('application');
+    } else {
+      if (showRec || hasRecQ) lvls.push('recognition');
+      if (showComp || hasCompQ) lvls.push('comprehension');
+      if (showApp || hasAppQ) lvls.push('application');
+    }
     return lvls.length > 0 ? lvls : ['recognition'];
   };
 
@@ -664,12 +695,16 @@ export const SpecificationTable: React.FC<SpecificationTableProps> = ({
 
                     {/* Learning Objective for this specific cognitive level - Tách đường kẻ bảng riêng */}
                     <td className="p-2.5 border border-slate-300 text-left text-xs leading-relaxed align-top">
-                      <span className={`font-bold px-1.5 py-0.5 rounded border text-[11px] inline-block mb-1 ${levelBadgeClass}`}>
-                        {levelLabel}
-                      </span>
-                      <div className="text-slate-700 whitespace-pre-line pl-1.5">
-                        {levelText}
-                      </div>
+                      {levelText.trim().length > 0 && (
+                        <>
+                          <span className={`font-bold px-1.5 py-0.5 rounded border text-[11px] inline-block mb-1 ${levelBadgeClass}`}>
+                            {levelLabel}
+                          </span>
+                          <div className="text-slate-700 whitespace-pre-line pl-1.5">
+                            {levelText}
+                          </div>
+                        </>
+                      )}
                     </td>
 
                     {/* Dynamic Format Cells - Hiển thị số câu đúng trên hàng của mức độ tương ứng */}

@@ -14,7 +14,7 @@ namespace PhanMemTaoMaTranSetup
 {
     static class InstallerProgram
     {
-        public const string AppVersion = "1.2.5";
+        public const string AppVersion = "1.2.6";
         public const string AppTitle = "BHT MATRIX";
         public const string ResourceName = "PhanMemTaoMaTran.payload.zip";
         public const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\BHT_MATRIX";

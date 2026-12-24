@@ -144,9 +144,9 @@ export async function parseExcelCurriculum(file: File): Promise<ParsedCurriculum
       unitName,
       allocatedScore,
       learningObjectives: {
-        recognition: recognition || `- Nhận biết các kiến thức cốt lõi của ${unitName}.`,
-        comprehension: comprehension || `- Hiểu và mô tả được bản chất, tính chất của ${unitName}.`,
-        application: application || `- Vận dụng kiến thức ${unitName} để giải quyết bài tập và tình huống thực tiễn.`,
+        recognition: recognition || '',
+        comprehension: comprehension || '',
+        application: application || '',
       },
     });
   }
@@ -157,7 +157,10 @@ export async function parseExcelCurriculum(file: File): Promise<ParsedCurriculum
 /**
  * Trích xuất danh sách Chủ đề, Bài học và Yêu cầu cần đạt từ file Word (.docx)
  */
-export async function parseWordCurriculum(file: File): Promise<ParsedCurriculumItem[]> {
+export async function parseWordCurriculum(
+  file: File,
+  opts: { subject?: string; grade?: string } = {}
+): Promise<ParsedCurriculumItem[]> {
   const arrayBuffer = await file.arrayBuffer();
   const { value: rawText } = await mammoth.extractRawText({ arrayBuffer });
 
@@ -172,7 +175,9 @@ export async function parseWordCurriculum(file: File): Promise<ParsedCurriculumI
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         fileName: file.name,
-        fileText: rawText.slice(0, 30000), // Giới hạn kích thước an toàn
+        subject: opts.subject || '',
+        grade: opts.grade || '',
+        fileText: rawText.slice(0, 45000),
       }),
     });
     if (apiRes.ok && apiRes.data?.success && Array.isArray(apiRes.data?.data) && apiRes.data.data.length > 0) {
@@ -206,18 +211,9 @@ export function parseRawTextToCurriculum(text: string): ParsedCurriculumItem[] {
         topicName: currentTopic,
         unitName: currentUnit,
         learningObjectives: {
-          recognition:
-            currentRec.length > 0
-              ? currentRec.join('\n')
-              : `- Nhận biết các khái niệm, quy tắc cơ bản của ${currentUnit}.`,
-          comprehension:
-            currentComp.length > 0
-              ? currentComp.join('\n')
-              : `- Hiểu và giải thích được nội dung kiến thức ${currentUnit}.`,
-          application:
-            currentApp.length > 0
-              ? currentApp.join('\n')
-              : `- Vận dụng kiến thức ${currentUnit} để giải quyết bài toán thực tế.`,
+          recognition: currentRec.join('\n'),
+          comprehension: currentComp.join('\n'),
+          application: currentApp.join('\n'),
         },
       });
       currentUnit = '';
@@ -294,9 +290,9 @@ export function parseRawTextToCurriculum(text: string): ParsedCurriculumItem[] {
       topicName: currentTopic,
       unitName: 'Nội dung trích xuất từ văn bản',
       learningObjectives: {
-        recognition: '- Nhận biết các nội dung cốt lõi từ văn bản tài liệu.',
-        comprehension: '- Hiểu rõ và giải thích các nguyên lí, quy luật đã học.',
-        application: '- Vận dụng kiến thức vào thực hành và bài kiểm tra.',
+        recognition: '- Nêu được các kiến thức cơ bản có trong tài liệu.',
+        comprehension: '- Trình bày và giải thích được nội dung chính trong tài liệu.',
+        application: '- Vận dụng được kiến thức từ tài liệu để giải quyết câu hỏi, bài tập.',
       },
     });
   }
@@ -345,8 +341,8 @@ function splitUnifiedObjectives(raw: string): LearningObjectives {
   }
 
   return {
-    recognition: rec.join('\n') || '- Nhận biết được các kiến thức cốt lõi.',
-    comprehension: comp.join('\n') || '- Hiểu và giải thích được các tính chất, quy luật.',
-    application: app.join('\n') || '- Vận dụng kiến thức giải quyết bài tập và tình huống.',
+    recognition: rec.join('\n'),
+    comprehension: comp.join('\n'),
+    application: app.join('\n'),
   };
 }

@@ -111,7 +111,10 @@ export const ExamMetaForm: React.FC<ExamMetaFormProps> = ({ plan, onUpdatePlan }
       if (fileNameLower.endsWith('.xlsx') || fileNameLower.endsWith('.xls')) {
         parsed = await parseExcelCurriculum(file);
       } else if (fileNameLower.endsWith('.docx')) {
-        parsed = await parseWordCurriculum(file);
+        parsed = await parseWordCurriculum(file, {
+          subject: plan.titleInfo.subject,
+          grade: plan.titleInfo.grade,
+        });
       } else {
         throw new Error('Chỉ hỗ trợ tải lên file Word (.docx) hoặc Excel (.xlsx, .xls)');
       }
@@ -145,17 +148,25 @@ export const ExamMetaForm: React.FC<ExamMetaFormProps> = ({ plan, onUpdatePlan }
         ? Number((remaining / unassignedCount).toFixed(2))
         : Number((totalScore / numItems).toFixed(2));
 
-    const newUnitItems = items.map((it, idx) => ({
-      id: `up_${Date.now()}_${idx}`,
-      topicName: it.topicName || 'Chủ đề kiến thức',
-      unitName: it.unitName,
-      allocatedScore: it.allocatedScore && it.allocatedScore > 0 ? it.allocatedScore : defaultPerItem,
-      learningObjectives: it.learningObjectives,
-      multipleChoice: { recognition: 0, comprehension: 0, application: 0 },
-      trueFalse: { recognition: 0, comprehension: 0, application: 0 },
-      shortAnswer: { recognition: 0, comprehension: 0, application: 0 },
-      essay: { recognition: 0, comprehension: 0, application: 0 },
-    }));
+    const newUnitItems = items.map((it, idx) => {
+      const hasFileObjectives = Boolean(
+        it.learningObjectives?.recognition?.trim() ||
+          it.learningObjectives?.comprehension?.trim() ||
+          it.learningObjectives?.application?.trim()
+      );
+      return {
+        id: `up_${Date.now()}_${idx}`,
+        topicName: it.topicName || 'Chủ đề kiến thức',
+        unitName: it.unitName,
+        allocatedScore: it.allocatedScore && it.allocatedScore > 0 ? it.allocatedScore : defaultPerItem,
+        userProvidedObjectives: hasFileObjectives || undefined,
+        learningObjectives: it.learningObjectives,
+        multipleChoice: { recognition: 0, comprehension: 0, application: 0 },
+        trueFalse: { recognition: 0, comprehension: 0, application: 0 },
+        shortAnswer: { recognition: 0, comprehension: 0, application: 0 },
+        essay: { recognition: 0, comprehension: 0, application: 0 },
+      };
+    });
 
     // Phân bổ câu hỏi theo thang điểm hiện tại
     const distributed = distributeQuestionsForUnits(newUnitItems, plan.scoreSettings);

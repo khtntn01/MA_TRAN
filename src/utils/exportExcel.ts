@@ -241,12 +241,44 @@ export function exportExamToExcel(plan: FullExamPlan) {
 
   plan.items.forEach((item, idx) => {
     const fullObj = ensureCV7991LearningObjectives(item, plan.titleInfo.subject, plan.titleInfo.grade);
+    const isUserCustom = Boolean(
+      item.userProvidedObjectives || (item.customObjectivesRaw && item.customObjectivesRaw.trim().length > 0)
+    );
     type CVLevelKey = 'recognition' | 'comprehension' | 'application';
-    const subRows: Array<{ key: CVLevelKey; text: string }> = [
-      { key: 'recognition', text: `Nhận biết:\n${fullObj.recognition}` },
-      { key: 'comprehension', text: `Thông hiểu:\n${fullObj.comprehension}` },
-      { key: 'application', text: `Vận dụng:\n${fullObj.application}` },
+    const rawSubRows: Array<{ key: CVLevelKey; text: string; hasQ: boolean }> = [
+      {
+        key: 'recognition',
+        text: fullObj.recognition?.trim() ? `Nhận biết:\n${fullObj.recognition}` : '',
+        hasQ:
+          (item.multipleChoice?.recognition || 0) +
+            (item.trueFalse?.recognition || 0) +
+            (item.shortAnswer?.recognition || 0) +
+            (item.essay?.recognition || 0) >
+          0,
+      },
+      {
+        key: 'comprehension',
+        text: fullObj.comprehension?.trim() ? `Thông hiểu:\n${fullObj.comprehension}` : '',
+        hasQ:
+          (item.multipleChoice?.comprehension || 0) +
+            (item.trueFalse?.comprehension || 0) +
+            (item.shortAnswer?.comprehension || 0) +
+            (item.essay?.comprehension || 0) >
+          0,
+      },
+      {
+        key: 'application',
+        text: fullObj.application?.trim() ? `Vận dụng:\n${fullObj.application}` : '',
+        hasQ:
+          (item.multipleChoice?.application || 0) +
+            (item.trueFalse?.application || 0) +
+            (item.shortAnswer?.application || 0) +
+            (item.essay?.application || 0) >
+          0,
+      },
     ];
+    const subRows = isUserCustom ? rawSubRows.filter((r) => r.text.length > 0 || r.hasQ) : rawSubRows;
+    if (subRows.length === 0) subRows.push(rawSubRows[0]);
 
     const cellFmt = (val: number, note?: string, isCurrentLevel = true) => {
       if (!isCurrentLevel || !val) return '';

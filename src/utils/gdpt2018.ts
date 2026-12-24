@@ -1333,7 +1333,7 @@ function isPlaceholderOrTooShortObjective(
   grade: string = ''
 ): boolean {
   const t = (text || '').trim();
-  if (t.length < 25) return true;
+  if (t.length < 8) return true;
   if (hasWrongGradeMention(t, grade)) return true;
   const lower = t.toLowerCase();
   if (
@@ -1369,6 +1369,12 @@ function isPlaceholderOrTooShortObjective(
     lower.includes('tư duy phản biện đa chiều') ||
     lower.includes('luận giải học thuật') ||
     lower.includes('luận giải bản chất khoa học') ||
+    lower.includes('phương pháp luận') ||
+    lower.includes('nhận thức luận') ||
+    lower.includes('hiện tượng học') ||
+    lower.includes('khái quát hóa lý luận') ||
+    lower.includes('tính tất yếu khách quan') ||
+    lower.includes('cơ chế phức hợp') ||
     lower.includes('bản chất, ý nghĩa và phân biệt được các đặc điểm của') ||
     lower.includes('giải thích được nguyên lí, bản chất khoa học, cơ chế') ||
     (lowerSubCheck.includes('toán') && gradeNumeric > 0 && gradeNumeric <= 7 && (lower.includes('cực trị') || lower.includes('đẳng thức/bất đẳng thức')))
@@ -1470,20 +1476,6 @@ function isPlaceholderOrTooShortObjective(
     return true;
   }
 
-  if (cleanUnit && cleanUnit.length > 3) {
-    const quotedMatch = t.match(/"([^"]+)"/);
-    if (quotedMatch && quotedMatch[1]) {
-      const quotedText = quotedMatch[1].trim().toLowerCase();
-      if (
-        quotedText !== cleanUnit &&
-        !cleanUnit.includes(quotedText) &&
-        !quotedText.includes(cleanUnit)
-      ) {
-        return true;
-      }
-    }
-  }
-
   return false;
 }
 
@@ -1563,78 +1555,45 @@ function extractCoreKnowledgeKernel(rawItems: string[], unitName: string = '', t
 }
 
 /**
- * Phân tích nội dung "Yêu cầu cần đạt" cốt lõi do người dùng nhập
- * và suy luận, phát triển trực tiếp thành 4 mức độ nhận thức (Nhận biết, Thông hiểu, Vận dụng, Vận dụng cao)
- * phù hợp với nội dung từng mức độ, đơn vị kiến thức (unitName) và chủ đề (topicName)
- * (TUYỆT ĐỐI KHÔNG dùng các câu dẫn kiểu "Nhận biết, nêu được các kiến thức trọng tâm theo yêu cầu cần đạt:...").
+ * Phân tích nội dung "Yêu cầu cần đạt" do người dùng nhập cho chủ đề / đơn vị kiến thức
+ * THEO NGUYÊN TẮC BẢO TOÀN NGUYÊN VĂN 100%:
+ * - Tuyệt đối KHÔNG tự ý thêm dòng mẫu/nội dung bổ sung từ thư viện hay AI.
+ * - Tuyệt đối KHÔNG tự ý lọc bớt, cắt bỏ hay viết lại câu chữ của người dùng.
+ * - Nếu người dùng ghi rõ tiêu đề mức độ ("Nhận biết:", "Thông hiểu:", "Vận dụng:", "Vận dụng cao:"), giữ nguyên từng dòng đúng mức độ đó (mức không nhập để trống).
+ * - Nếu người dùng nhập tự do không phân mục, phân chia đúng từng dòng người dùng nhập theo động từ hành vi hoặc giữ nguyên toàn bộ tại mức tương ứng, không thêm bớt.
  */
 export function parseUserCustomObjectives(
   rawText: string,
-  unitName: string = '',
-  fallback?: {
+  _unitName: string = '',
+  _fallback?: {
     recognition: string;
     comprehension: string;
     application: string;
     advanced?: string;
   },
-  topicName: string = '',
-  subject: string = '',
-  grade: string = ''
+  _topicName: string = '',
+  _subject: string = '',
+  _grade: string = ''
 ): {
   recognition: string;
   comprehension: string;
   application: string;
   advanced: string;
 } | null {
-  const trimmed = stripLeadInWrapperPhrases(rawText || '');
+  const trimmed = (rawText || '').trim();
   if (!trimmed) return null;
 
-  const formatBullet = (s: string) => {
-    const clean = stripLeadInWrapperPhrases(s)
-      .replace(/^[-•+*]\s*/, '')
-      .trim();
-    if (!clean) return '';
-    return `- ${clean.charAt(0).toUpperCase() + clean.slice(1)}`;
-  };
+  const preserveLine = (s: string) => s.trim();
 
-  const cleanUnit =
-    (unitName || '')
-      .replace(/^(\d+(\.\d+)*\s*)?(bài|chương|chủ đề|tiết)\s*\d+[\s.:-]*\s*/i, '')
-      .replace(/^\d+(\.\d+)+\s*/, '')
-      .trim() ||
-    (topicName || '').replace(/^(chủ đề|chương|phần)\s*\d+[\s.:-]*\s*/i, '').trim() ||
-    'nội dung bài học';
-
-  const cleanTopic =
-    (topicName || '')
-      .replace(/^(chủ đề|chương|phần)\s*\d+[\s.:-]*\s*/i, '')
-      .replace(/\s*\(\d+\s*tiết\)/gi, '')
-      .trim() || cleanUnit;
-
-  // Tìm mẫu YCCĐ chuẩn GDPT 2018 khớp với cả unitName, topicName và nội dung người dùng nhập
-  const matchedGDPTObj = generateTraditionalGDPTObjectives(
-    unitName,
-    topicName,
-    subject,
-    grade,
-    trimmed
-  );
-  const baseFallback = {
-    recognition: matchedGDPTObj.recognition || fallback?.recognition || '',
-    comprehension: matchedGDPTObj.comprehension || fallback?.comprehension || '',
-    application: matchedGDPTObj.application || fallback?.application || '',
-    advanced: matchedGDPTObj.advanced || fallback?.advanced || '',
-  };
-
-  const hasExplicitHeaders = /(?:^|\n)\s*[-•+*]?\s*(?:nhận biết|thông hiểu|vận dụng cao|vận dụng|mức biết|mức hiểu|nb|th|vd|vdc)\s*[:\-]/i.test(
-    trimmed
-  );
+  const hasExplicitHeaders =
+    /(?:^|\n)\s*[-•+*]?\s*(?:nhận biết|thông hiểu|vận dụng cao|vận dụng|mức biết|mức hiểu|nb|th|vd|vdc)\s*[:\-]/i.test(
+      trimmed
+    );
 
   const recBucket: string[] = [];
   const compBucket: string[] = [];
   const appBucket: string[] = [];
   const advBucket: string[] = [];
-  const allCoreItems: string[] = [];
 
   const rawLines = trimmed
     .split(/\r?\n/)
@@ -1651,129 +1610,69 @@ export function parseUserCustomObjectives(
 
       if (advMatch) {
         currentLevel = 'adv';
-        if (advMatch[1]?.trim()) {
-          advBucket.push(formatBullet(advMatch[1]));
-          allCoreItems.push(advMatch[1].trim());
-        }
+        const content = preserveLine(advMatch[1] || '');
+        if (content) advBucket.push(content);
       } else if (appMatch) {
         currentLevel = 'app';
-        if (appMatch[1]?.trim()) {
-          appBucket.push(formatBullet(appMatch[1]));
-          allCoreItems.push(appMatch[1].trim());
-        }
+        const content = preserveLine(appMatch[1] || '');
+        if (content) appBucket.push(content);
       } else if (compMatch) {
         currentLevel = 'comp';
-        if (compMatch[1]?.trim()) {
-          compBucket.push(formatBullet(compMatch[1]));
-          allCoreItems.push(compMatch[1].trim());
-        }
+        const content = preserveLine(compMatch[1] || '');
+        if (content) compBucket.push(content);
       } else if (recMatch) {
         currentLevel = 'rec';
-        if (recMatch[1]?.trim()) {
-          recBucket.push(formatBullet(recMatch[1]));
-          allCoreItems.push(recMatch[1].trim());
-        }
+        const content = preserveLine(recMatch[1] || '');
+        if (content) recBucket.push(content);
       } else {
-        const formatted = formatBullet(line);
-        if (formatted) {
-          allCoreItems.push(line);
-          if (currentLevel === 'rec') recBucket.push(formatted);
-          else if (currentLevel === 'comp') compBucket.push(formatted);
-          else if (currentLevel === 'app') appBucket.push(formatted);
-          else advBucket.push(formatted);
+        const preserved = preserveLine(line);
+        if (preserved) {
+          if (currentLevel === 'rec') recBucket.push(preserved);
+          else if (currentLevel === 'comp') compBucket.push(preserved);
+          else if (currentLevel === 'app') appBucket.push(preserved);
+          else advBucket.push(preserved);
         }
       }
     }
   } else {
-    const candidateItems: string[] = [];
+    // Giữ nguyên 100% mọi dòng người dùng nhập (không thêm, không xóa bớt dòng nào)
     for (const line of rawLines) {
-      const splitSub = line
-        .split(/(?<=[.;])\s+(?=[-•+*]|[A-ZÀ-Ỹ])/u)
-        .map((s) => s.trim().replace(/^[-•+*]\s*/, '').trim())
-        .filter(Boolean);
-      candidateItems.push(...splitSub);
-    }
+      const preserved = preserveLine(line);
+      if (!preserved) continue;
+      const lower = preserved.replace(/^[-•+*]\s*/, '').toLowerCase();
 
-    const unitKeywords = cleanUnit
-      .toLowerCase()
-      .split(/[\s,.;:–—\-()/]+/)
-      .filter((w) => w.length >= 3 && !['các', 'của', 'trong', 'với', 'một', 'những', 'phần', 'bài'].includes(w));
-
-    const unitMatchedItems =
-      candidateItems.length > 1 && unitKeywords.length > 0
-        ? candidateItems.filter((ci) => {
-            const lowerCi = ci.toLowerCase();
-            return unitKeywords.some((kw) => lowerCi.includes(kw));
-          })
-        : [];
-
-    const items = unitMatchedItems.length > 0 ? unitMatchedItems : candidateItems;
-    allCoreItems.push(...items);
-
-    for (const item of items) {
-      const lower = item.toLowerCase();
-      const hasActionVerb = /^(?:nêu|nhận biết|trình bày|kể tên|liệt kê|chỉ ra|phát biểu|xác định|nhận dạng|biết|hiểu|giải thích|phân biệt|so sánh|mô tả|phân tích|lựa chọn|đọc|biểu diễn|vận dụng|giải quyết|giải|tính toán|tính|thực hành|thực hiện|vẽ|lập|thiết kế|đề xuất|đánh giá|sử dụng|viết|làm)\b/i.test(
-        item.trim()
-      );
-
-      if (/vận dụng cao|sáng tạo|thiết kế|đề xuất giải pháp|bài toán nâng cao|tổng hợp nâng cao|đánh giá|phản biện/i.test(lower)) {
-        advBucket.push(formatBullet(item));
-      } else if (/vận dụng|tính toán|tính được|giải bài tập|giải quyết|vẽ được|thực hành|lập được|xác định vị trí|ứng dụng/i.test(lower)) {
-        appBucket.push(formatBullet(item));
-      } else if (/thông hiểu|hiểu|giải thích|phân biệt|so sánh|mô tả|trình bày được cơ chế|phân tích|lựa chọn|đọc và|biểu diễn/i.test(lower)) {
-        compBucket.push(formatBullet(item));
-      } else if (hasActionVerb) {
-        recBucket.push(formatBullet(item));
+      if (/^(?:vận dụng cao|sáng tạo|thiết kế|đề xuất giải pháp|tổng hợp nâng cao|đánh giá|phản biện)\b/i.test(lower)) {
+        advBucket.push(preserved);
+      } else if (/^(?:vận dụng|tính toán|tính được|giải bài tập|giải quyết|thực hành|ứng dụng|giải được)\b/i.test(lower)) {
+        appBucket.push(preserved);
+      } else if (/^(?:thông hiểu|hiểu|giải thích|phân biệt|so sánh|mô tả|phân tích|lựa chọn|biểu diễn)\b/i.test(lower)) {
+        compBucket.push(preserved);
       } else {
-        // Nếu người dùng chỉ nhập cụm danh từ nội dung (ví dụ: "Khái niệm tốc độ, công thức tính tốc độ"),
-        // chuyển trực tiếp thành câu YCCĐ tự nhiên không có câu dẫn thừa
-        const lowerFirst = item.trim().charAt(0).toLowerCase() + item.trim().slice(1);
-        recBucket.push(formatBullet(`Nêu được ${lowerFirst}`));
+        recBucket.push(preserved);
       }
     }
   }
 
-  // Phát triển trực tiếp các yêu cầu cần đạt theo 4 mức độ gắn với nội dung hạt nhân và đơn vị kiến thức (ngôn ngữ phổ thông dễ hiểu, không dùng câu dẫn hay từ ngữ hàn lâm)
-  const coreKernel = extractCoreKnowledgeKernel(allCoreItems, cleanUnit, cleanTopic);
-  const directRec = `- Nêu và nhận biết được các kiến thức cơ bản về ${coreKernel}.`;
-  const directComp = `- Trình bày, giải thích và phân biệt được các nội dung chính của ${coreKernel}.`;
-  const directApp = `- Vận dụng được kiến thức về ${coreKernel} để làm bài tập và giải quyết tình huống quen thuộc trong đời sống.`;
-  const directAdv = `- Vận dụng linh hoạt kiến thức về ${coreKernel} để giải quyết bài tập nhiều bước hoặc tình huống thực tế mới.`;
-
   return {
-    recognition: mergeUniqueBulletLines(
-      recBucket.join('\n'),
-      baseFallback.recognition || directRec,
-      3
-    ),
-    comprehension: mergeUniqueBulletLines(
-      compBucket.join('\n'),
-      baseFallback.comprehension || directComp,
-      3
-    ),
-    application: mergeUniqueBulletLines(
-      appBucket.join('\n'),
-      baseFallback.application || directApp,
-      3
-    ),
-    advanced: mergeUniqueBulletLines(
-      advBucket.join('\n'),
-      baseFallback.advanced || directAdv,
-      2
-    ),
+    recognition: recBucket.join('\n'),
+    comprehension: compBucket.join('\n'),
+    application: appBucket.join('\n'),
+    advanced: advBucket.join('\n'),
   };
 }
 
 /**
- * Đảm bảo một dòng trong Bản đặc tả Truyền thống LUÔN CÓ ĐẦY ĐỦ "Yêu cầu cần đạt"
- * chi tiết cho tất cả các mức độ nhận thức (Nhận biết, Thông hiểu, Vận dụng, Vận dụng cao),
- * kết hợp trực tiếp Yêu cầu cần đạt cốt lõi do người dùng nhập với các mức độ nhận thức phù hợp nội dung và chủ đề.
+ * Đảm bảo một dòng trong Bản đặc tả Truyền thống có "Yêu cầu cần đạt" phù hợp:
+ * - NẾU người dùng ĐÃ nhập hoặc trực tiếp chỉnh sửa YCCĐ (`userProvidedObjectives` hoặc `customObjectivesRaw`),
+ *   tuyệt đối GIỮ NGUYÊN NGUYÊN VĂN 100%, KHÔNG tự ý thêm bớt bất kỳ chữ nào.
+ * - NẾU người dùng chưa nhập (kết quả sinh tự động), kiểm tra chống nhầm lớp/môn/từ ngữ hàn lâm và điền chuẩn CT GDPT 2018.
  */
 export function ensureTraditionalLearningObjectives<
   T extends {
     unitName?: string;
     topicName?: string;
     customObjectivesRaw?: string;
+    userProvidedObjectives?: boolean;
     learningObjectives?: {
       recognition?: string;
       comprehension?: string;
@@ -1787,89 +1686,41 @@ export function ensureTraditionalLearningObjectives<
   application: string;
   advanced: string;
 } {
+  const existing = item.learningObjectives || {};
+  const rawRec = existing.recognition ?? '';
+  const rawComp = existing.comprehension ?? '';
+  const rawApp = existing.application ?? '';
+  const rawAdv = existing.advanced ?? '';
+
+  // 1. Nếu người dùng đã trực tiếp nhập / chỉnh sửa YCCĐ -> bảo toàn nguyên văn 100%
+  if (item.userProvidedObjectives) {
+    const hasLevelContent = Boolean(rawRec.trim() || rawComp.trim() || rawApp.trim() || rawAdv.trim());
+    if (!hasLevelContent && item.customObjectivesRaw && item.customObjectivesRaw.trim().length > 0) {
+      const parsedStrict = parseUserCustomObjectives(item.customObjectivesRaw);
+      if (parsedStrict) return parsedStrict;
+    }
+    return {
+      recognition: rawRec,
+      comprehension: rawComp,
+      application: rawApp,
+      advanced: rawAdv,
+    };
+  }
+
+  // 2. Nếu có customObjectivesRaw do người dùng nhập ở cấp chủ đề/đơn vị -> giữ nguyên văn không thêm bớt
+  if (item.customObjectivesRaw && item.customObjectivesRaw.trim().length > 0) {
+    const parsedStrict = parseUserCustomObjectives(item.customObjectivesRaw);
+    if (parsedStrict) return parsedStrict;
+  }
+
   const uName = item.unitName || '';
   const tName = item.topicName || '';
-  const generated = generateTraditionalGDPTObjectives(
-    uName,
-    tName,
-    subject,
-    grade,
-    item.customObjectivesRaw || ''
-  );
+  const generated = generateTraditionalGDPTObjectives(uName, tName, subject, grade, '');
 
-  const existing = item.learningObjectives || {};
-  const rec = stripLeadInWrapperPhrases(existing.recognition || '');
-  const comp = stripLeadInWrapperPhrases(existing.comprehension || '');
-  const app = stripLeadInWrapperPhrases(existing.application || '');
-  const adv = stripLeadInWrapperPhrases(existing.advanced || '');
-
-  if (item.customObjectivesRaw && item.customObjectivesRaw.trim().length > 0) {
-    const parsedCustom = parseUserCustomObjectives(
-      item.customObjectivesRaw,
-      uName,
-      generated,
-      tName,
-      subject,
-      grade
-    );
-    if (parsedCustom) {
-      return {
-        recognition: !isPlaceholderOrTooShortObjective(rec, uName, subject, grade)
-          ? mergeUniqueBulletLines(parsedCustom.recognition, rec, 4)
-          : parsedCustom.recognition,
-        comprehension: !isPlaceholderOrTooShortObjective(comp, uName, subject, grade)
-          ? mergeUniqueBulletLines(parsedCustom.comprehension, comp, 4)
-          : parsedCustom.comprehension,
-        application: !isPlaceholderOrTooShortObjective(app, uName, subject, grade)
-          ? mergeUniqueBulletLines(parsedCustom.application, app, 4)
-          : parsedCustom.application,
-        advanced: !isPlaceholderOrTooShortObjective(adv, uName, subject, grade)
-          ? mergeUniqueBulletLines(parsedCustom.advanced, adv, 3)
-          : parsedCustom.advanced,
-      };
-    }
-  }
-
-  // Trường hợp người dùng nhập trực tiếp yêu cầu cốt lõi vào 1 hoặc một vài ô mức độ (mà các ô mức độ khác còn trống hoặc sơ sài),
-  // sử dụng chính nội dung người dùng đã nhập làm hạt nhân để suy luận cho các mức độ còn lại theo đơn vị kiến thức và chủ đề!
-  const isValidRec = rec.length > 5 && !isPlaceholderOrTooShortObjective(rec, uName, subject, grade);
-  const isValidComp = comp.length > 5 && !isPlaceholderOrTooShortObjective(comp, uName, subject, grade);
-  const isValidApp = app.length > 5 && !isPlaceholderOrTooShortObjective(app, uName, subject, grade);
-  const isValidAdv = adv.length > 5 && !isPlaceholderOrTooShortObjective(adv, uName, subject, grade);
-  const userEnteredLevels = [
-    isValidRec ? rec : '',
-    isValidComp ? comp : '',
-    isValidApp ? app : '',
-    isValidAdv ? adv : '',
-  ].filter(Boolean);
-  const hasSomeEmptyOrShort = !isValidRec || !isValidComp || !isValidApp || !isValidAdv;
-
-  if (userEnteredLevels.length > 0 && hasSomeEmptyOrShort) {
-    const combinedRaw = [
-      isValidRec ? `Nhận biết: ${rec}` : '',
-      isValidComp ? `Thông hiểu: ${comp}` : '',
-      isValidApp ? `Vận dụng: ${app}` : '',
-      isValidAdv ? `Vận dụng cao: ${adv}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
-    const expandedFromPartial = parseUserCustomObjectives(
-      combinedRaw,
-      uName,
-      generated,
-      tName,
-      subject,
-      grade
-    );
-    if (expandedFromPartial) {
-      return {
-        recognition: !isPlaceholderOrTooShortObjective(rec, uName, subject, grade) ? rec : expandedFromPartial.recognition,
-        comprehension: !isPlaceholderOrTooShortObjective(comp, uName, subject, grade) ? comp : expandedFromPartial.comprehension,
-        application: !isPlaceholderOrTooShortObjective(app, uName, subject, grade) ? app : expandedFromPartial.application,
-        advanced: !isPlaceholderOrTooShortObjective(adv, uName, subject, grade) ? adv : expandedFromPartial.advanced,
-      };
-    }
-  }
+  const rec = stripLeadInWrapperPhrases(rawRec);
+  const comp = stripLeadInWrapperPhrases(rawComp);
+  const app = stripLeadInWrapperPhrases(rawApp);
+  const adv = stripLeadInWrapperPhrases(rawAdv);
 
   return {
     recognition: !isPlaceholderOrTooShortObjective(rec, uName, subject, grade) ? rec : generated.recognition,
@@ -2462,13 +2313,15 @@ export function inferKnowledgeUnitsForTopic(
 }
 
 /**
- * Đảm bảo một dòng trong Bản đặc tả CV 7991 LUÔN CÓ ĐẦY ĐỦ 3 mức độ (Nhận biết, Thông hiểu, Vận dụng)
+ * Đảm bảo một dòng trong Bản đặc tả CV 7991 giữ nguyên 100% nếu người dùng đã tự nhập YCCĐ,
+ * hoặc chuẩn hóa theo đúng môn học, lớp học CT GDPT 2018 nếu sinh tự động.
  */
 export function ensureCV7991LearningObjectives<
   T extends {
     unitName?: string;
     topicName?: string;
     customObjectivesRaw?: string;
+    userProvidedObjectives?: boolean;
     learningObjectives?: {
       recognition?: string;
       comprehension?: string;
@@ -2476,6 +2329,41 @@ export function ensureCV7991LearningObjectives<
     };
   }
 >(item: T, subject: string = '', grade: string = ''): LearningObjectives {
+  const existing = item.learningObjectives || ({} as Partial<LearningObjectives>);
+  const rawRec = existing.recognition ?? '';
+  const rawComp = existing.comprehension ?? '';
+  const rawApp = existing.application ?? '';
+
+  if (item.userProvidedObjectives) {
+    const hasLevelContent = Boolean(rawRec.trim() || rawComp.trim() || rawApp.trim());
+    if (!hasLevelContent && item.customObjectivesRaw && item.customObjectivesRaw.trim().length > 0) {
+      const parsedStrict = parseUserCustomObjectives(item.customObjectivesRaw);
+      if (parsedStrict) {
+        return {
+          recognition: parsedStrict.recognition,
+          comprehension: parsedStrict.comprehension,
+          application: parsedStrict.application,
+        };
+      }
+    }
+    return {
+      recognition: rawRec,
+      comprehension: rawComp,
+      application: rawApp,
+    };
+  }
+
+  if (item.customObjectivesRaw && item.customObjectivesRaw.trim().length > 0) {
+    const parsedStrict = parseUserCustomObjectives(item.customObjectivesRaw);
+    if (parsedStrict) {
+      return {
+        recognition: parsedStrict.recognition,
+        comprehension: parsedStrict.comprehension,
+        application: parsedStrict.application,
+      };
+    }
+  }
+
   const generated = generateGDPTObjectives(
     item.unitName || '',
     item.topicName || '',
@@ -2483,34 +2371,9 @@ export function ensureCV7991LearningObjectives<
     grade
   );
 
-  const existing = item.learningObjectives || ({} as Partial<LearningObjectives>);
-  const rec = (existing.recognition || '').trim();
-  const comp = (existing.comprehension || '').trim();
-  const app = (existing.application || '').trim();
-
-  if (item.customObjectivesRaw && item.customObjectivesRaw.trim().length > 0) {
-    const parsedCustom = parseUserCustomObjectives(
-      item.customObjectivesRaw,
-      item.unitName || '',
-      generated,
-      item.topicName || '',
-      subject,
-      grade
-    );
-    if (parsedCustom) {
-      return {
-        recognition: !isPlaceholderOrTooShortObjective(rec, item.unitName || '', subject, grade)
-          ? mergeUniqueBulletLines(parsedCustom.recognition, rec)
-          : parsedCustom.recognition,
-        comprehension: !isPlaceholderOrTooShortObjective(comp, item.unitName || '', subject, grade)
-          ? mergeUniqueBulletLines(parsedCustom.comprehension, comp)
-          : parsedCustom.comprehension,
-        application: !isPlaceholderOrTooShortObjective(app, item.unitName || '', subject, grade)
-          ? mergeUniqueBulletLines(parsedCustom.application, app)
-          : parsedCustom.application,
-      };
-    }
-  }
+  const rec = rawRec.trim();
+  const comp = rawComp.trim();
+  const app = rawApp.trim();
 
   return {
     recognition: !isPlaceholderOrTooShortObjective(rec, item.unitName || '', subject, grade) ? rec : generated.recognition,

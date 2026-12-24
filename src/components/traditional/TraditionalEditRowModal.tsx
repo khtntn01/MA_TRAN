@@ -50,16 +50,20 @@ export const TraditionalEditRowModal: React.FC<TraditionalEditRowModalProps> = (
       subject,
       grade
     );
-    const localExpanded = coreText
-      ? parseUserCustomObjectives(
-          coreText,
-          formData.unitName,
-          defaultObj,
-          formData.topicName,
-          subject,
-          grade
-        )
-      : defaultObj;
+    const localExpanded =
+      (coreText
+        ? parseUserCustomObjectives(coreText, formData.unitName, defaultObj, formData.topicName, subject, grade)
+        : defaultObj) || defaultObj;
+
+    // Nếu người dùng đã tự nhập YCCĐ cốt lõi -> giữ nguyên văn 100%, không để AI tự ý thêm bớt
+    if (coreText) {
+      setFormData({
+        ...formData,
+        userProvidedObjectives: true,
+        learningObjectives: localExpanded,
+      });
+      return;
+    }
 
     setIsAIThinkingObjectives(true);
     try {
@@ -71,7 +75,6 @@ export const TraditionalEditRowModal: React.FC<TraditionalEditRowModalProps> = (
           grade,
           topicName: formData.topicName,
           unitName: formData.unitName,
-          coreObjectives: coreText || undefined,
           includeAdvanced: true,
           textbookData,
         }),
@@ -81,7 +84,8 @@ export const TraditionalEditRowModal: React.FC<TraditionalEditRowModalProps> = (
         const merged = ensureTraditionalLearningObjectives(
           {
             ...formData,
-            customObjectivesRaw: coreText || undefined,
+            customObjectivesRaw: undefined,
+            userProvidedObjectives: false,
             learningObjectives: {
               recognition: aiObj.recognition || localExpanded.recognition,
               comprehension: aiObj.comprehension || localExpanded.comprehension,
@@ -94,6 +98,7 @@ export const TraditionalEditRowModal: React.FC<TraditionalEditRowModalProps> = (
         );
         setFormData({
           ...formData,
+          userProvidedObjectives: false,
           learningObjectives: merged,
         });
         return;
@@ -106,6 +111,7 @@ export const TraditionalEditRowModal: React.FC<TraditionalEditRowModalProps> = (
 
     setFormData({
       ...formData,
+      userProvidedObjectives: false,
       learningObjectives: localExpanded,
     });
   };
@@ -188,15 +194,17 @@ export const TraditionalEditRowModal: React.FC<TraditionalEditRowModalProps> = (
                   setFormData({
                     ...formData,
                     topicName: newTopic,
-                    learningObjectives: ensureTraditionalLearningObjectives(
-                      {
-                        ...formData,
-                        topicName: newTopic,
-                        learningObjectives: undefined,
-                      },
-                      subject,
-                      grade
-                    ),
+                    learningObjectives: formData.userProvidedObjectives
+                      ? formData.learningObjectives
+                      : ensureTraditionalLearningObjectives(
+                          {
+                            ...formData,
+                            topicName: newTopic,
+                            learningObjectives: undefined,
+                          },
+                          subject,
+                          grade
+                        ),
                   });
                 }}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 focus:ring-1 focus:ring-blue-500"
@@ -240,15 +248,17 @@ export const TraditionalEditRowModal: React.FC<TraditionalEditRowModalProps> = (
                   setFormData({
                     ...formData,
                     unitName: newUnit,
-                    learningObjectives: ensureTraditionalLearningObjectives(
-                      {
-                        ...formData,
-                        unitName: newUnit,
-                        learningObjectives: undefined,
-                      },
-                      subject,
-                      grade
-                    ),
+                    learningObjectives: formData.userProvidedObjectives
+                      ? formData.learningObjectives
+                      : ensureTraditionalLearningObjectives(
+                          {
+                            ...formData,
+                            unitName: newUnit,
+                            learningObjectives: undefined,
+                          },
+                          subject,
+                          grade
+                        ),
                   });
                 }}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 focus:ring-1 focus:ring-blue-500"
@@ -437,15 +447,20 @@ export const TraditionalEditRowModal: React.FC<TraditionalEditRowModalProps> = (
                   <button
                     type="button"
                     onClick={handleAIThinkObjectives}
-                    disabled={isAIThinkingObjectives}
+                    disabled={isAIThinkingObjectives || Boolean((formData.customObjectivesRaw || '').trim())}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shadow-xs transition-colors cursor-pointer disabled:opacity-60"
+                    title={(formData.customObjectivesRaw || '').trim() ? 'Đang giữ nguyên văn YCCĐ thầy/cô đã nhập' : 'Dùng AI viết YCCĐ từ SGK / CT GDPT 2018'}
                   >
                     {isAIThinkingObjectives ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
                       <Sparkles className="w-3.5 h-3.5" />
                     )}
-                    <span>AI suy nghĩ & phát triển YCCĐ theo 4 mức độ</span>
+                    <span>
+                      {(formData.customObjectivesRaw || '').trim()
+                        ? 'Đang giữ nguyên văn YCCĐ đã nhập'
+                        : 'AI viết YCCĐ từ SGK / CT GDPT 2018'}
+                    </span>
                   </button>
                 </div>
                 <textarea
@@ -459,7 +474,7 @@ export const TraditionalEditRowModal: React.FC<TraditionalEditRowModalProps> = (
                       subject,
                       grade
                     );
-                    const expanded = nextCustom.trim()
+                    const parsedStrict = nextCustom.trim()
                       ? parseUserCustomObjectives(
                           nextCustom,
                           formData.unitName,
@@ -468,14 +483,15 @@ export const TraditionalEditRowModal: React.FC<TraditionalEditRowModalProps> = (
                           subject,
                           grade
                         )
-                      : defaultObj;
+                      : null;
                     setFormData({
                       ...formData,
                       customObjectivesRaw: nextCustom || undefined,
-                      learningObjectives: expanded,
+                      userProvidedObjectives: Boolean(nextCustom.trim()),
+                      learningObjectives: parsedStrict || defaultObj,
                     });
                   }}
-                  placeholder="Nhập yêu cầu cần đạt cốt lõi (VD: Nêu được khái niệm tốc độ, công thức v = s/t...). Hệ thống sẽ giữ nguyên ý cốt lõi này và tự động suy nghĩ, phát triển đầy đủ YCCĐ cho cả 4 mức độ nhận thức theo đơn vị kiến thức & chủ đề."
+                  placeholder="Nhập yêu cầu cần đạt riêng cho mục này (nếu nhập, hệ thống giữ nguyên văn 100%, không tự ý thêm bớt nội dung)..."
                   className="w-full px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-white focus:ring-1 focus:ring-emerald-500 text-slate-800"
                 />
               </div>
@@ -490,6 +506,8 @@ export const TraditionalEditRowModal: React.FC<TraditionalEditRowModalProps> = (
                   onChange={(e) =>
                     setFormData({
                       ...formData,
+                      userProvidedObjectives: true,
+                      customObjectivesRaw: undefined,
                       learningObjectives: { ...formData.learningObjectives, recognition: e.target.value },
                     })
                   }
@@ -508,6 +526,8 @@ export const TraditionalEditRowModal: React.FC<TraditionalEditRowModalProps> = (
                   onChange={(e) =>
                     setFormData({
                       ...formData,
+                      userProvidedObjectives: true,
+                      customObjectivesRaw: undefined,
                       learningObjectives: { ...formData.learningObjectives, comprehension: e.target.value },
                     })
                   }
@@ -526,6 +546,8 @@ export const TraditionalEditRowModal: React.FC<TraditionalEditRowModalProps> = (
                   onChange={(e) =>
                     setFormData({
                       ...formData,
+                      userProvidedObjectives: true,
+                      customObjectivesRaw: undefined,
                       learningObjectives: { ...formData.learningObjectives, application: e.target.value },
                     })
                   }
@@ -544,6 +566,8 @@ export const TraditionalEditRowModal: React.FC<TraditionalEditRowModalProps> = (
                   onChange={(e) =>
                     setFormData({
                       ...formData,
+                      userProvidedObjectives: true,
+                      customObjectivesRaw: undefined,
                       learningObjectives: { ...formData.learningObjectives, advanced: e.target.value },
                     })
                   }
