@@ -1,4 +1,4 @@
-export const APP_VERSION = '1.2.8';
+export const APP_VERSION = '1.2.9';
 export const APP_RELEASE_DATE = '2026-12-25';
 export const APP_BUILD_NAME = 'BHT MATRIX • Phiên bản GDPT 2018 • Web & Windows';
 
@@ -10,6 +10,7 @@ export const APP_BUILD_NAME = 'BHT MATRIX • Phiên bản GDPT 2018 • Web & W
 export const DEFAULT_GITHUB_REPO = 'khtntn01/MA_TRAN';
 
 export const APP_CHANGELOG: string[] = [
+  'Khắc phục lỗi đã kích hoạt Key bản quyền mới thành công nhưng giao diện và các tính năng vẫn giữ trạng thái hết hạn của Key cũ trong bộ nhớ đệm.',
   'Tinh gọn khung Kích hoạt bản quyền trong Menu Mời ly cafe (bỏ mục Cài đặt Google Sheet /exec, giữ kết nối bản quyền trực tuyến tự động).',
   'Khóa sử dụng phần mềm khi hết hạn dùng thử (7 ngày) hoặc khi Key bản quyền hết hạn/bị khóa — chỉ mở lại khi nhập Key mới hoặc tác giả gia hạn trên Google Sheet; lưu neo đa lớp chống gỡ bỏ cài đặt lại để lấy thêm lượt dùng thử.',
   'Giữ nguyên 100% nội dung Yêu cầu cần đạt (YCCĐ) người dùng đã nhập trong Bảng đặc tả (không tự ý thêm bớt); khi không nhập YCCĐ và có tải Sách giáo khoa / tài liệu chương trình, AI tự trích xuất YCCĐ đúng môn, đúng lớp bằng ngôn ngữ phổ thông (không dùng từ hàn lâm) và nâng cấp ưu tiên model Gemini 4 Carbon / Nano Banana 3.',

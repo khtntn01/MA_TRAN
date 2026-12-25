@@ -139,6 +139,7 @@ export default function App() {
 
     const initAndVerifyLicense = async () => {
       let serverLic: LicenseInfo | null = null;
+      let pendingVerifyKey = '';
       try {
         const res = await fetch('/api/license/status');
         const ctype = res.headers.get('content-type') || '';
@@ -146,6 +147,9 @@ export default function App() {
           const data = await res.json();
           if (data?.success && data.license) {
             serverLic = data.license as LicenseInfo;
+          }
+          if (typeof data?.pendingVerifyKey === 'string' && data.pendingVerifyKey.trim()) {
+            pendingVerifyKey = data.pendingVerifyKey.trim().toUpperCase();
           }
         }
       } catch {
@@ -156,10 +160,14 @@ export default function App() {
       if (!activeMount) return;
       setLicenseInfo(reconciled);
 
-      // Nếu đang lưu Key bản quyền -> tự động xác thực lại trực tuyến để phát hiện Key hết hạn / bị khóa / được tác giả gia hạn
-      if (reconciled.licenseKey) {
+      // Nếu đang lưu Key bản quyền (hoặc server vừa nâng cấp có Key mới chờ xác thực) -> tự động xác thực lại trực tuyến
+      const keyToVerify =
+        pendingVerifyKey ||
+        reconciled.licenseKey ||
+        (serverLic?.active && serverLic?.licenseKey ? serverLic.licenseKey : '');
+      if (keyToVerify) {
         try {
-          const verifyRes = await verifyLicenseShared(reconciled);
+          const verifyRes = await verifyLicenseShared({ ...reconciled, licenseKey: keyToVerify });
           if (activeMount && verifyRes.license) {
             setLicenseInfo(verifyRes.license);
           }
@@ -171,17 +179,26 @@ export default function App() {
 
     void initAndVerifyLicense();
 
+    const handleGlobalLicenseEvent = (evt: Event) => {
+      const detail = (evt as CustomEvent<LicenseInfo>).detail;
+      if (detail && typeof detail === 'object') {
+        setLicenseInfo(detail);
+      }
+    };
+    window.addEventListener('bht-license-updated', handleGlobalLicenseEvent);
+
     // Kiểm tra định kỳ mỗi 60 giây để khóa ngay lập tức nếu hết hạn giữa phiên làm việc hoặc chỉnh giờ hệ thống
     const timer = window.setInterval(() => {
       setLicenseInfo((prev) => {
         const reEvaluated = evaluateLicenseAccess(prev);
-        saveLicenseInfo(reEvaluated);
+        saveLicenseInfo(reEvaluated, false);
         return reEvaluated;
       });
     }, 60_000);
 
     return () => {
       activeMount = false;
+      window.removeEventListener('bht-license-updated', handleGlobalLicenseEvent);
       window.clearInterval(timer);
     };
   }, []);

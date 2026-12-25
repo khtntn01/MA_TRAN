@@ -668,12 +668,14 @@ async function callGoogleAppsScriptServer(
 
 app.get('/api/license/status', (req, res) => {
   const hwid = getMachineHwidServer();
+  const pendingVerifyKey = licenseStore.getPendingVerifyKey();
   const license = readStoredLicenseServer();
   const scriptUrl = resolveEffectiveLicenseScriptUrl();
   res.json({
     success: true,
     hwid,
     scriptUrl,
+    pendingVerifyKey: pendingVerifyKey || undefined,
     license: {
       ...license,
       scriptUrl: license.scriptUrl || scriptUrl,

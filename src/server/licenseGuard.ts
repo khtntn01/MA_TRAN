@@ -264,6 +264,7 @@ export function createLicenseStore(options: LicenseStoreOptions = {}) {
   function readAllAnchors(forceRegistry = false): {
     effective: LicenseInfo;
     needsPersist: boolean;
+    pendingVerifyKey?: string;
   } {
     const nowMs = nowFn();
     const candidates: Array<Partial<LicenseInfo>> = [];
@@ -310,6 +311,7 @@ export function createLicenseStore(options: LicenseStoreOptions = {}) {
 
     // 3. Đọc file dữ liệu chính (license.json)
     let primaryMissingOrLegacy = false;
+    let pendingVerifyKey = '';
     try {
       if (fs.existsSync(primaryFilePath)) {
         const rawPrimary = JSON.parse(fs.readFileSync(primaryFilePath, 'utf8'));
@@ -333,9 +335,12 @@ export function createLicenseStore(options: LicenseStoreOptions = {}) {
               });
               primaryMissingOrLegacy = true;
             } else {
-              // Đã có neo ký HMAC hợp lệ ở backup/Registry -> bỏ qua mọi trường chưa ký ở file chính (chỉ lấy scriptUrl) và ký lại đồng bộ
+              // Đã có neo ký HMAC hợp lệ ở backup/Registry -> bỏ qua các trường chưa ký, nhưng ghi nhận Key mới cần xác thực online nếu server cũ vừa lưu
               if (rawPrimary.scriptUrl) {
                 candidates.push({ scriptUrl: String(rawPrimary.scriptUrl) });
+              }
+              if (rawPrimary.active && typeof rawPrimary.licenseKey === 'string' && rawPrimary.licenseKey.trim()) {
+                pendingVerifyKey = rawPrimary.licenseKey.trim().toUpperCase();
               }
               primaryMissingOrLegacy = true;
             }
@@ -349,6 +354,9 @@ export function createLicenseStore(options: LicenseStoreOptions = {}) {
     }
 
     const effective = evaluateLicenseAccess(mergeLicenseRecords(candidates, hwid, nowMs, tampered), nowMs, trialDays);
+    if (pendingVerifyKey && pendingVerifyKey === effective.licenseKey && effective.accessAllowed) {
+      pendingVerifyKey = '';
+    }
     const missingAnyBackup = backupFilePaths.some((bp) => {
       try {
         return !fs.existsSync(bp);
@@ -363,7 +371,7 @@ export function createLicenseStore(options: LicenseStoreOptions = {}) {
       (registryKeyPath !== null && !lastRegResult.found) ||
       nowMs - lastLastSeenPersistAt > 5 * 60_000;
 
-    return { effective, needsPersist };
+    return { effective, needsPersist, pendingVerifyKey };
   }
 
   function persistLicense(nextRaw: Partial<LicenseInfo>, options?: { forceRegistry?: boolean; explicitTimestampMs?: number }): LicenseInfo {
@@ -501,9 +509,14 @@ export function createLicenseStore(options: LicenseStoreOptions = {}) {
     };
   }
 
+  function getPendingVerifyKey(): string {
+    return readAllAnchors(false).pendingVerifyKey || '';
+  }
+
   return {
     hwid,
     getStatus,
+    getPendingVerifyKey,
     saveUpdate,
     deactivateKey,
     createExpressGuardMiddleware,

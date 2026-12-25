@@ -706,6 +706,11 @@ async function writeAnchorToCache(anchor: SignedClientTrialAnchor): Promise<void
   } catch {}
 }
 
+export interface SyncLicenseOptions {
+  forceOverrideKey?: boolean;
+  clearClockTamper?: boolean;
+}
+
 export function loadSavedLicenseInfo(): LicenseInfo {
   const fallbackHwid = getOrCreateClientHwid();
   if (typeof window === 'undefined') {
@@ -753,9 +758,9 @@ export function loadSavedLicenseInfo(): LicenseInfo {
   }
 }
 
-export function saveLicenseInfo(info: LicenseInfo): void {
+export function saveLicenseInfo(info: LicenseInfo, emitEvent = true): void {
   if (typeof window === 'undefined') return;
-  const evaluated = evaluateLicenseAccess(info);
+  const evaluated = evaluateLicenseAccess(info, Math.max(Date.now(), Number(info.serverNowMs) || 0));
   const anchor = createSignedAnchorFromLicense(evaluated);
   try {
     localStorage.setItem(LICENSE_STATE_STORAGE_KEY, JSON.stringify(evaluated));
@@ -766,29 +771,82 @@ export function saveLicenseInfo(info: LicenseInfo): void {
     writeAnchorToCookie(anchor);
     void writeAnchorToIdb(anchor);
     void writeAnchorToCache(anchor);
+    if (emitEvent) {
+      window.dispatchEvent(new CustomEvent('bht-license-updated', { detail: evaluated }));
+    }
   } catch {
     // Ignore storage error
   }
 }
 
-export async function syncAndLoadPersistentLicenseInfo(serverLicense?: Partial<LicenseInfo> | null): Promise<LicenseInfo> {
+function stripCachedKeyFields(record: Partial<LicenseInfo> | null | undefined): Partial<LicenseInfo> | null {
+  if (!record || typeof record !== 'object') return null;
+  return {
+    hwid: record.hwid,
+    scriptUrl: record.scriptUrl,
+    trialStartedAtMs: record.trialStartedAtMs,
+    trialExpiresAtMs: record.trialExpiresAtMs,
+    trialUsed: Boolean(
+      record.trialUsed ||
+        record.status === 'trial_expired' ||
+        record.status === 'expired' ||
+        record.status === 'locked' ||
+        record.status === 'mismatch'
+    ),
+    lastSeenMs: record.lastSeenMs,
+  };
+}
+
+export async function syncAndLoadPersistentLicenseInfo(
+  serverLicense?: Partial<LicenseInfo> | null,
+  options?: SyncLicenseOptions
+): Promise<LicenseInfo> {
   if (typeof window === 'undefined') {
     return evaluateLicenseAccess(serverLicense || {});
   }
   const syncLocal = loadSavedLicenseInfo();
   const [idbRes, cacheRes] = await Promise.all([readAnchorFromIdb(), readAnchorFromCache()]);
-  const tampered =
-    Boolean(syncLocal.clockTampered) ||
-    (idbRes.found && !idbRes.valid) ||
-    (cacheRes.found && !cacheRes.valid);
 
-  const candidates: Array<Partial<LicenseInfo>> = [syncLocal];
-  if (idbRes.valid && idbRes.info) candidates.push(idbRes.info);
-  if (cacheRes.valid && cacheRes.info) candidates.push(cacheRes.info);
-  if (serverLicense) candidates.push(serverLicense);
+  const forceOverride = Boolean(options?.forceOverrideKey);
+  const clearTamper = Boolean(options?.clearClockTamper);
+
+  const tampered = clearTamper
+    ? false
+    : Boolean(syncLocal.clockTampered) ||
+      (idbRes.found && !idbRes.valid) ||
+      (cacheRes.found && !cacheRes.valid);
+
+  const priorRecords = [syncLocal, idbRes.valid ? idbRes.info : null, cacheRes.valid ? cacheRes.info : null];
+  const maxLocalSeen = priorRecords.reduce((acc, r) => Math.max(acc, Number(r?.lastSeenMs) || 0), 0);
+
+  const candidates: Array<Partial<LicenseInfo>> = [];
+  if (forceOverride && serverLicense) {
+    for (const r of priorRecords) {
+      const stripped = stripCachedKeyFields(r);
+      if (stripped) candidates.push(stripped);
+    }
+    const authoritativeNow = Math.max(
+      Date.now(),
+      Number(serverLicense.serverNowMs) || 0,
+      Number(serverLicense.lastSeenMs) || 0,
+      maxLocalSeen + 1
+    );
+    candidates.push({
+      ...serverLicense,
+      trialUsed: true,
+      clockTampered: clearTamper ? false : Boolean(serverLicense.clockTampered),
+      lastSeenMs: authoritativeNow,
+    });
+  } else {
+    candidates.push(syncLocal);
+    if (idbRes.valid && idbRes.info) candidates.push(idbRes.info);
+    if (cacheRes.valid && cacheRes.info) candidates.push(cacheRes.info);
+    if (serverLicense) candidates.push(serverLicense);
+  }
 
   const effectiveHwid = serverLicense?.hwid || syncLocal.hwid || getOrCreateClientHwid();
-  const merged = mergeLicenseRecords(candidates, effectiveHwid, Date.now(), tampered);
+  const evalNow = Math.max(Date.now(), Number(serverLicense?.serverNowMs) || 0);
+  const merged = mergeLicenseRecords(candidates, effectiveHwid, evalNow, tampered);
   saveLicenseInfo(merged);
   return merged;
 }
@@ -932,10 +990,29 @@ export async function activateLicenseShared(
         ok: false,
         code: backend.payload?.code || 'ACTIVATION_FAILED',
         message: backend.payload?.error || 'Kích hoạt bản quyền thất bại.',
-        license: backend.payload?.license ? await syncAndLoadPersistentLicenseInfo(backend.payload.license) : undefined,
+        license: backend.payload?.license
+          ? await syncAndLoadPersistentLicenseInfo(backend.payload.license, { forceOverrideKey: true })
+          : undefined,
       };
     }
-    const synced = await syncAndLoadPersistentLicenseInfo(backend.payload.license as LicenseInfo);
+    const rawLic = backend.payload.license as LicenseInfo;
+    const synced = await syncAndLoadPersistentLicenseInfo(
+      {
+        ...rawLic,
+        trialUsed: true,
+        clockTampered: false,
+        lastSeenMs: Math.max(Date.now(), Number(rawLic?.serverNowMs) || 0, Number(rawLic?.lastSeenMs) || 0),
+      },
+      { forceOverrideKey: true, clearClockTamper: true }
+    );
+    if (!synced.accessAllowed) {
+      return {
+        ok: false,
+        code: synced.status === 'expired' ? 'EXPIRED' : 'ACTIVATION_FAILED',
+        message: synced.message || 'Mã Key bản quyền đã hết hạn hoặc không hợp lệ.',
+        license: synced,
+      };
+    }
     return {
       ok: true,
       code: 'ACTIVE',
@@ -948,8 +1025,7 @@ export async function activateLicenseShared(
     return {
       ok: false,
       code: 'NO_SCRIPT_URL',
-      message:
-        'Chưa cấu hình Link Google Apps Script (/exec). Vui lòng mở "Cài đặt Google Sheet" để dán URL kết nối bảng QUẢN LÝ BẢN QUYỀN BHT MATRIX.',
+      message: 'Hệ thống bản quyền trực tuyến chưa sẵn sàng. Vui lòng liên hệ tác giả.',
     };
   }
 
@@ -976,9 +1052,8 @@ export async function activateLicenseShared(
     expiresAt = formatVnDateFromMs(remoteNowMs + durationDays * ONE_DAY_MS);
   }
 
-  const updated = evaluateLicenseAccess(
+  const updated = await syncAndLoadPersistentLicenseInfo(
     {
-      ...current,
       active: true,
       status: 'active',
       licenseKey: String(remote.licenseKey || cleanKey).trim(),
@@ -997,14 +1072,15 @@ export async function activateLicenseShared(
       clockTampered: false,
       message: String(remote.message || 'Kích hoạt bản quyền thành công!'),
     },
-    remoteNowMs
+    { forceOverrideKey: true, clearClockTamper: true }
   );
-  saveLicenseInfo(updated);
 
   return {
     ok: Boolean(updated.accessAllowed),
     code: updated.accessAllowed ? 'ACTIVE' : 'EXPIRED',
-    message: updated.message || 'Kích hoạt bản quyền thành công!',
+    message: updated.accessAllowed
+      ? updated.message || 'Kích hoạt bản quyền thành công!'
+      : updated.message || 'Mã Key bản quyền đã hết hạn.',
     license: updated,
   };
 }
@@ -1027,10 +1103,20 @@ export async function verifyLicenseShared(
   });
 
   if (backend.handled) {
-    const synced = backend.payload?.license
-      ? await syncAndLoadPersistentLicenseInfo(backend.payload.license)
+    const backendValid = Boolean(backend.ok && backend.payload?.ok);
+    const rawLic = backend.payload?.license as LicenseInfo | undefined;
+    const synced = rawLic
+      ? await syncAndLoadPersistentLicenseInfo(
+          {
+            ...rawLic,
+            trialUsed: true,
+            clockTampered: backendValid ? false : rawLic.clockTampered,
+            lastSeenMs: Math.max(Date.now(), Number(rawLic?.serverNowMs) || 0, Number(rawLic?.lastSeenMs) || 0),
+          },
+          { forceOverrideKey: true, clearClockTamper: backendValid }
+        )
       : await syncAndLoadPersistentLicenseInfo();
-    if (!backend.ok || !backend.payload?.ok || !synced.accessAllowed) {
+    if (!backendValid || !synced.accessAllowed) {
       return {
         ok: false,
         code: backend.payload?.code || 'VERIFY_FAILED',
@@ -1047,7 +1133,7 @@ export async function verifyLicenseShared(
   }
 
   if (!effectiveScriptUrl) {
-    return { ok: false, code: 'NO_SCRIPT_URL', message: 'Chưa có Link Google Apps Script (/exec) để kiểm tra trực tuyến.' };
+    return { ok: false, code: 'NO_SCRIPT_URL', message: 'Hệ thống bản quyền trực tuyến chưa sẵn sàng.' };
   }
 
   const syncedBefore = await syncAndLoadPersistentLicenseInfo(currentInfo);
@@ -1067,7 +1153,7 @@ export async function verifyLicenseShared(
       HWID_MISMATCH: 'mismatch',
       NOT_FOUND: 'expired',
     };
-    const invalidInfo = evaluateLicenseAccess(
+    const invalidInfo = await syncAndLoadPersistentLicenseInfo(
       {
         ...syncedBefore,
         active: false,
@@ -1079,9 +1165,8 @@ export async function verifyLicenseShared(
         lastCheckedAt: new Date(remoteNowMs).toLocaleString('vi-VN'),
         message: remote?.message || 'Bản quyền không còn hợp lệ hoặc đã hết hạn.',
       },
-      remoteNowMs
+      { forceOverrideKey: true, clearClockTamper: true }
     );
-    saveLicenseInfo(invalidInfo);
     return {
       ok: false,
       code: code || 'INVALID',
@@ -1097,7 +1182,7 @@ export async function verifyLicenseShared(
     expiresAt = formatVnDateFromMs(remoteNowMs + durationDays * ONE_DAY_MS);
   }
 
-  const updated = evaluateLicenseAccess(
+  const updated = await syncAndLoadPersistentLicenseInfo(
     {
       ...syncedBefore,
       active: true,
@@ -1116,14 +1201,15 @@ export async function verifyLicenseShared(
       clockTampered: false,
       message: String(remote.message || 'Bản quyền đang hoạt động hợp lệ.'),
     },
-    remoteNowMs
+    { forceOverrideKey: true, clearClockTamper: true }
   );
-  saveLicenseInfo(updated);
 
   return {
     ok: Boolean(updated.accessAllowed),
     code: updated.accessAllowed ? 'ACTIVE' : 'EXPIRED',
-    message: updated.message || 'Bản quyền đang hoạt động hợp lệ!',
+    message: updated.accessAllowed
+      ? updated.message || 'Bản quyền đang hoạt động hợp lệ!'
+      : updated.message || 'Mã Key bản quyền đã hết hạn.',
     license: updated,
   };
 }
