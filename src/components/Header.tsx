@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { FilePlus2, Sparkles, RotateCcw, Key, FileUp, Maximize2, Minimize2, ZoomIn, HelpCircle, Coffee } from 'lucide-react';
+import { FilePlus2, Sparkles, RotateCcw, Key, FileUp, Maximize2, Minimize2, ZoomIn, HelpCircle, Coffee, Lock, ShieldCheck } from 'lucide-react';
 import { FullExamPlan, AppMode } from '../types';
 import { getUserApiKey } from '../utils/apiHelper';
+import { LicenseInfo } from '../utils/licenseManager';
 import { ApiKeyModal } from './ApiKeyModal';
 
 interface HeaderProps {
@@ -14,6 +15,8 @@ interface HeaderProps {
   onResetToBlank?: () => void;
   activeTab: 'matrix' | 'spec' | 'both';
   setActiveTab: (tab: 'matrix' | 'spec' | 'both') => void;
+  licenseInfo?: LicenseInfo;
+  accessAllowed?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -26,6 +29,8 @@ export const Header: React.FC<HeaderProps> = ({
   onResetToBlank,
   activeTab,
   setActiveTab,
+  licenseInfo,
+  accessAllowed = true,
 }) => {
   const [isApiKeyModalOpen, setIsApiKeyModalOpen] = useState(false);
   const [hasCustomKey, setHasCustomKey] = useState<boolean>(() => !!getUserApiKey());
@@ -82,7 +87,8 @@ export const Header: React.FC<HeaderProps> = ({
                   : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
               }`}
             >
-              <span>1. Thiết kế Ma Trận & Bản Đặc Tả (CV 7991)</span>
+              {!accessAllowed && <Lock className="w-3 h-3 shrink-0 text-amber-300" />}
+              <span>1. Thiết kế Ma Trận &amp; Bản Đặc Tả (CV 7991)</span>
             </button>
 
             <button
@@ -98,7 +104,11 @@ export const Header: React.FC<HeaderProps> = ({
                   : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200'
               }`}
             >
-              <Sparkles className={`w-3.5 h-3.5 ${currentMode === 'similar_exam' ? 'text-amber-300' : 'text-indigo-600'}`} />
+              {!accessAllowed ? (
+                <Lock className="w-3 h-3 shrink-0 text-rose-500" />
+              ) : (
+                <Sparkles className={`w-3.5 h-3.5 ${currentMode === 'similar_exam' ? 'text-amber-300' : 'text-indigo-600'}`} />
+              )}
               <span>2. Tạo Đề Tương Tự từ File Đề Gốc (.docx, .pdf)</span>
               <span className="px-1.5 py-0.2 rounded text-2xs font-extrabold uppercase bg-amber-400 text-slate-950">
                 Độc lập
@@ -118,7 +128,11 @@ export const Header: React.FC<HeaderProps> = ({
                   : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300'
               }`}
             >
-              <Sparkles className={`w-3.5 h-3.5 ${currentMode === 'traditional_exam' ? 'text-amber-300' : 'text-emerald-600'}`} />
+              {!accessAllowed ? (
+                <Lock className="w-3 h-3 shrink-0 text-rose-500" />
+              ) : (
+                <Sparkles className={`w-3.5 h-3.5 ${currentMode === 'traditional_exam' ? 'text-amber-300' : 'text-emerald-600'}`} />
+              )}
               <span>3. Ma Trận, Đặc Tả &amp; Đề (Cấu trúc Mẫu)</span>
             </button>
 
@@ -135,7 +149,11 @@ export const Header: React.FC<HeaderProps> = ({
                   : 'bg-violet-50 hover:bg-violet-100 text-violet-800 border border-violet-300'
               }`}
             >
-              <FileUp className={`w-3.5 h-3.5 ${currentMode === 'matrix_upload_exam' ? 'text-amber-300' : 'text-violet-600'}`} />
+              {!accessAllowed ? (
+                <Lock className="w-3 h-3 shrink-0 text-rose-500" />
+              ) : (
+                <FileUp className={`w-3.5 h-3.5 ${currentMode === 'matrix_upload_exam' ? 'text-amber-300' : 'text-violet-600'}`} />
+              )}
               <span>4. Tạo Đề từ Ma trận</span>
               <span className="px-1.5 py-0.2 rounded text-2xs font-extrabold uppercase bg-amber-400 text-slate-950">
                 Mới
@@ -195,6 +213,44 @@ export const Header: React.FC<HeaderProps> = ({
               title="Toàn màn hình trình chiếu (F11)"
             >
               {isFullscreen ? <Minimize2 className="w-3.5 h-3.5 text-slate-600" /> : <Maximize2 className="w-3.5 h-3.5 text-slate-600" />}
+            </button>
+
+            <button
+              id="btn-header-license"
+              type="button"
+              onClick={() => {
+                setCurrentMode('buy_coffee');
+                window.location.hash = '#moi-ly-cafe';
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer border ${
+                licenseInfo?.active && licenseInfo?.status === 'active'
+                  ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300 shadow-2xs'
+                  : accessAllowed
+                  ? 'bg-sky-50 hover:bg-sky-100 text-sky-800 border-sky-300 shadow-2xs'
+                  : 'bg-rose-50 hover:bg-rose-100 text-rose-800 border-rose-400 shadow-2xs'
+              }`}
+              title={licenseInfo?.message || 'Xem trạng thái dùng thử / kích hoạt bản quyền BHT MATRIX'}
+            >
+              {licenseInfo?.active && licenseInfo?.status === 'active' ? (
+                <>
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>
+                    {licenseInfo.durationDays === 0 || licenseInfo.expiresAt === 'Vĩnh viễn'
+                      ? 'Bản quyền: Vĩnh viễn'
+                      : `Bản quyền: còn ${licenseInfo.daysRemaining ?? 0} ngày`}
+                  </span>
+                </>
+              ) : accessAllowed ? (
+                <>
+                  <ShieldCheck className="w-3.5 h-3.5 text-sky-600" />
+                  <span>Dùng thử: còn {licenseInfo?.trialDaysRemaining ?? 0} ngày</span>
+                </>
+              ) : (
+                <>
+                  <Lock className="w-3.5 h-3.5 text-rose-600 animate-pulse" />
+                  <span>{licenseInfo?.status === 'trial_expired' ? 'Hết dùng thử' : 'Hết hạn bản quyền'}</span>
+                </>
+              )}
             </button>
 
             <button
@@ -294,7 +350,21 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
 
           {/* Right Action */}
-          {currentMode === 'matrix_plan' ? (
+          {!accessAllowed && currentMode !== 'help_guide' && currentMode !== 'buy_coffee' ? (
+            <div className="flex items-center flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setCurrentMode('buy_coffee');
+                  window.location.hash = '#moi-ly-cafe';
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-rose-800 bg-rose-50 hover:bg-rose-100 border border-rose-300 rounded-lg cursor-pointer"
+              >
+                <Lock className="w-3.5 h-3.5 text-rose-600" />
+                <span>Đã khóa • Nhập Key hoặc Gia hạn ngay</span>
+              </button>
+            </div>
+          ) : currentMode === 'matrix_plan' ? (
             <div className="flex items-center flex-wrap gap-2">
               <a
                 id="btn-header-generate-matrix"
@@ -367,7 +437,7 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* View Switcher Tabs (Only for matrix plan mode) */}
-        {currentMode === 'matrix_plan' && (
+        {currentMode === 'matrix_plan' && accessAllowed && (
           <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between flex-wrap gap-2">
             <div className="inline-flex rounded-lg p-1 bg-slate-100 text-xs font-medium text-slate-600">
               <button

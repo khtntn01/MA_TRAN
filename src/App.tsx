@@ -20,6 +20,16 @@ import { TraditionalExamManager } from './components/traditional/TraditionalExam
 import { MatrixUploadExamGenerator } from './components/MatrixUploadExamGenerator';
 import { HelpGuideView } from './components/HelpGuideView';
 import { BuyMeCoffeeView } from './components/BuyMeCoffeeView';
+import { LicenseLockGate } from './components/LicenseLockGate';
+import {
+  LicenseInfo,
+  evaluateLicenseAccess,
+  isSoftwareAccessAllowed,
+  loadSavedLicenseInfo,
+  saveLicenseInfo,
+  syncAndLoadPersistentLicenseInfo,
+  verifyLicenseShared,
+} from './utils/licenseManager';
 
 const STORAGE_KEY = 'cv7991_exam_plan_state';
 
@@ -119,6 +129,71 @@ export default function App() {
   const [hasManualEdits, setHasManualEdits] = useState(false);
   const [isNewMatrixModalOpen, setIsNewMatrixModalOpen] = useState(false);
   const [resetKey, setResetKey] = useState<number>(0);
+
+  // License & Trial anti-reset guard state
+  const [licenseInfo, setLicenseInfo] = useState<LicenseInfo>(() => loadSavedLicenseInfo());
+  const accessAllowed = isSoftwareAccessAllowed(licenseInfo);
+
+  useEffect(() => {
+    let activeMount = true;
+
+    const initAndVerifyLicense = async () => {
+      let serverLic: LicenseInfo | null = null;
+      try {
+        const res = await fetch('/api/license/status');
+        const ctype = res.headers.get('content-type') || '';
+        if (res.ok && ctype.includes('application/json')) {
+          const data = await res.json();
+          if (data?.success && data.license) {
+            serverLic = data.license as LicenseInfo;
+          }
+        }
+      } catch {
+        // Static web fallback
+      }
+
+      const reconciled = await syncAndLoadPersistentLicenseInfo(serverLic);
+      if (!activeMount) return;
+      setLicenseInfo(reconciled);
+
+      // Nếu đang lưu Key bản quyền -> tự động xác thực lại trực tuyến để phát hiện Key hết hạn / bị khóa / được tác giả gia hạn
+      if (reconciled.licenseKey) {
+        try {
+          const verifyRes = await verifyLicenseShared(reconciled);
+          if (activeMount && verifyRes.license) {
+            setLicenseInfo(verifyRes.license);
+          }
+        } catch {
+          // Ngoại tuyến -> giữ kết quả kiểm tra cục bộ theo ngày hết hạn & chống tua đồng hồ
+        }
+      }
+    };
+
+    void initAndVerifyLicense();
+
+    // Kiểm tra định kỳ mỗi 60 giây để khóa ngay lập tức nếu hết hạn giữa phiên làm việc hoặc chỉnh giờ hệ thống
+    const timer = window.setInterval(() => {
+      setLicenseInfo((prev) => {
+        const reEvaluated = evaluateLicenseAccess(prev);
+        saveLicenseInfo(reEvaluated);
+        return reEvaluated;
+      });
+    }, 60_000);
+
+    return () => {
+      activeMount = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!accessAllowed) {
+      setIsAIModalOpen(false);
+      setIsSampleModalOpen(false);
+      setIsEditModalOpen(false);
+      setIsNewMatrixModalOpen(false);
+    }
+  }, [accessAllowed]);
 
   useEffect(() => {
     try {
@@ -220,6 +295,10 @@ export default function App() {
   const [isExportingExcel, setIsExportingExcel] = useState(false);
 
   const handleExportWord = async () => {
+    if (!accessAllowed) {
+      alert('Bản quyền hoặc thời gian dùng thử đã hết hạn. Vui lòng nhập Mã Key mới hoặc gia hạn.');
+      return;
+    }
     if (plan.items.length === 0) {
       alert('Chưa có dữ liệu chủ đề nào trong ma trận để xuất file. Vui lòng thêm chủ đề trước.');
       return;
@@ -241,7 +320,7 @@ export default function App() {
   };
 
   const handleExportExamOnlyWord = async () => {
-    if (!latestGeneratedExam) return;
+    if (!accessAllowed || !latestGeneratedExam) return;
     try {
       setIsExportingExamOnly(true);
       await exportExamPaperToWord(latestGeneratedExam, plan);
@@ -254,6 +333,10 @@ export default function App() {
   };
 
   const handleExportExcel = () => {
+    if (!accessAllowed) {
+      alert('Bản quyền hoặc thời gian dùng thử đã hết hạn. Vui lòng nhập Mã Key mới hoặc gia hạn.');
+      return;
+    }
     if (plan.items.length === 0) {
       alert('Chưa có dữ liệu chủ đề nào trong ma trận để xuất file. Vui lòng thêm chủ đề trước.');
       return;
@@ -312,17 +395,13 @@ export default function App() {
         onResetToBlank={handleResetToBlank}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
+        licenseInfo={licenseInfo}
+        accessAllowed={accessAllowed}
       />
 
       {/* Main Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {currentMode === 'similar_exam' ? (
-          <SimilarExamGenerator onBackToMatrix={() => setCurrentMode('matrix_plan')} />
-        ) : currentMode === 'traditional_exam' ? (
-          <TraditionalExamManager />
-        ) : currentMode === 'matrix_upload_exam' ? (
-          <MatrixUploadExamGenerator />
-        ) : currentMode === 'help_guide' ? (
+        {currentMode === 'help_guide' ? (
           <HelpGuideView
             onNavigateMode={(mode, hash) => {
               setCurrentMode(mode);
@@ -335,7 +414,24 @@ export default function App() {
               setCurrentMode(mode);
               window.location.hash = hash;
             }}
+            externalLicenseInfo={licenseInfo}
+            onLicenseChanged={setLicenseInfo}
           />
+        ) : !accessAllowed ? (
+          <LicenseLockGate
+            licenseInfo={licenseInfo}
+            onLicenseUpdated={setLicenseInfo}
+            onOpenCoffeeView={() => {
+              setCurrentMode('buy_coffee');
+              window.location.hash = '#moi-ly-cafe';
+            }}
+          />
+        ) : currentMode === 'similar_exam' ? (
+          <SimilarExamGenerator onBackToMatrix={() => setCurrentMode('matrix_plan')} />
+        ) : currentMode === 'traditional_exam' ? (
+          <TraditionalExamManager />
+        ) : currentMode === 'matrix_upload_exam' ? (
+          <MatrixUploadExamGenerator />
         ) : (
           <>
 

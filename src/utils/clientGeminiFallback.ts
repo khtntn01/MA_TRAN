@@ -1,6 +1,7 @@
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import mammoth from 'mammoth';
 import { sanitizeExamObject, isAnswerWithDiagram, generateSvgForQuestion } from './vietnameseHelper';
+import { loadSavedLicenseInfo } from './licenseManager';
 import {
   ensureTraditionalLearningObjectives,
   ensureCV7991LearningObjectives,
@@ -121,6 +122,15 @@ async function callClientGeminiWithFallback(
     preferredModel?: string;
   }
 ) {
+  if (typeof window !== 'undefined') {
+    const lic = loadSavedLicenseInfo();
+    if (!lic.accessAllowed) {
+      throw new Error(
+        lic.message ||
+          'Bản quyền hoặc thời gian dùng thử đã hết hạn. Vui lòng nhập Mã Key mới hoặc liên hệ tác giả để gia hạn.'
+      );
+    }
+  }
   const preferred = options.preferredModel || 'gemini-4-carbon';
   const modelsToTry = [preferred, ...CLIENT_STRONGEST_GEMINI_MODELS].filter(
     (m, i, a) => Boolean(m) && a.indexOf(m) === i

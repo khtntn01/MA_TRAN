@@ -14,7 +14,7 @@ namespace PhanMemTaoMaTranSetup
 {
     static class InstallerProgram
     {
-        public const string AppVersion = "1.2.6";
+        public const string AppVersion = "1.2.7";
         public const string AppTitle = "BHT MATRIX";
         public const string ResourceName = "PhanMemTaoMaTran.payload.zip";
         public const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\BHT_MATRIX";
@@ -224,7 +224,26 @@ namespace PhanMemTaoMaTranSetup
             }
 
             RegisterUninstallEntry(installDir, mainExe, uninstallExe, totalExtractedBytes);
+            RecordPersistentInstallAnchor();
             if (onProgress != null) onProgress(100, "Cài đặt hoàn tất!");
+        }
+
+        private static void RecordPersistentInstallAnchor()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\BHT_SystemData\MatrixCore"))
+                {
+                    if (key == null) return;
+                    object existing = key.GetValue("FirstInstallMs");
+                    if (existing == null || string.IsNullOrEmpty(existing.ToString()))
+                    {
+                        long ms = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+                        key.SetValue("FirstInstallMs", ms.ToString(), RegistryValueKind.String);
+                    }
+                }
+            }
+            catch { }
         }
 
         private static void RegisterUninstallEntry(string installDir, string mainExe, string uninstallExe, long sizeBytes)

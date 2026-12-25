@@ -40,9 +40,11 @@ import {
 } from '../version';
 import {
   DEFAULT_LICENSE_SCRIPT_URL,
+  DEFAULT_TRIAL_DAYS,
   LICENSE_SHEET_NAME,
   LICENSE_TAB_NAME,
   LicenseInfo,
+  activateLicenseShared,
   callLicenseAppsScriptDirect,
   clearSavedLicenseInfo,
   getOrCreateClientHwid,
@@ -51,12 +53,15 @@ import {
   maskLicenseKey,
   normalizeAppsScriptUrl,
   postBackendLicenseApi,
-  saveLicenseInfo,
   saveLicenseScriptUrl,
+  syncAndLoadPersistentLicenseInfo,
+  verifyLicenseShared,
 } from '../utils/licenseManager';
 
 interface BuyMeCoffeeViewProps {
   onNavigateMode?: (mode: AppMode, hash: string) => void;
+  externalLicenseInfo?: LicenseInfo;
+  onLicenseChanged?: (next: LicenseInfo) => void;
 }
 
 interface UpdateCheckState {
@@ -78,7 +83,11 @@ const ACCOUNT_HOLDER = 'BUI HOANG THUAN';
 const BANK_NAME = 'BIDV - PGD Sông Công';
 const TRANSFER_NOTE = 'Moi Bui Hoang Thuan tac gia phan mem tao ma tran va bang dac ta de kiem tra ly cafe';
 
-export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({ onNavigateMode }) => {
+export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({
+  onNavigateMode,
+  externalLicenseInfo,
+  onLicenseChanged,
+}) => {
   const [copiedField, setCopiedField] = useState<'stk' | 'note' | 'hwid' | null>(null);
   const [manifestUrl, setManifestUrl] = useState<string>(() => {
     if (typeof window !== 'undefined') {
@@ -97,7 +106,7 @@ export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({ onNavigateMode
   const zipInputRef = useRef<HTMLInputElement | null>(null);
 
   // License & Google Sheet management state
-  const [licenseInfo, setLicenseInfo] = useState<LicenseInfo>(() => loadSavedLicenseInfo());
+  const [licenseInfo, setLicenseInfo] = useState<LicenseInfo>(() => externalLicenseInfo || loadSavedLicenseInfo());
   const [licenseKeyInput, setLicenseKeyInput] = useState<string>('');
   const [licenseScriptUrl, setLicenseScriptUrl] = useState<string>(() => getSavedLicenseScriptUrl());
   const [showLicenseSettings, setShowLicenseSettings] = useState<boolean>(false);
@@ -106,6 +115,17 @@ export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({ onNavigateMode
   const [isVerifyingLicense, setIsVerifyingLicense] = useState<boolean>(false);
   const [isTestingScript, setIsTestingScript] = useState<boolean>(false);
   const [licenseFeedback, setLicenseFeedback] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
+
+  const applyAndEmitLicense = (next: LicenseInfo) => {
+    setLicenseInfo(next);
+    onLicenseChanged?.(next);
+  };
+
+  useEffect(() => {
+    if (externalLicenseInfo) {
+      setLicenseInfo(externalLicenseInfo);
+    }
+  }, [externalLicenseInfo]);
 
   useEffect(() => {
     // Tải cấu hình phiên bản thực tế từ backend (nếu đang chạy server Node)
@@ -127,38 +147,24 @@ export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({ onNavigateMode
         // Chạy ở chế độ Web tĩnh hoặc Windows standalone HttpListener
       });
 
-    // Tải HWID chuẩn từ backend Windows / Node nếu có, fallback HWID trình duyệt nếu chạy web tĩnh
+    // Tải HWID & trạng thái dùng thử / bản quyền từ backend + đồng bộ đa tầng trình duyệt
     fetch('/api/license/status')
       .then((res) => {
         const ctype = res.headers.get('content-type') || '';
         return res.ok && ctype.includes('application/json') ? res.json() : null;
       })
-      .then((data) => {
-        if (!data?.success) return;
-        const localSaved = loadSavedLicenseInfo();
-        const serverLic = data.license as LicenseInfo | undefined;
-        const effectiveHwid =
-          localSaved.active && localSaved.licenseKey && localSaved.hwid
-            ? localSaved.hwid
-            : data.hwid || localSaved.hwid || getOrCreateClientHwid();
-        if (serverLic?.licenseKey) {
-          const merged: LicenseInfo = { ...serverLic, hwid: data.hwid || effectiveHwid };
-          setLicenseInfo(merged);
-          saveLicenseInfo(merged);
-        } else {
-          setLicenseInfo((prev) => {
-            const next = { ...prev, hwid: effectiveHwid };
-            saveLicenseInfo(next);
-            return next;
-          });
-        }
-        if (data.scriptUrl && !getSavedLicenseScriptUrl()) {
+      .then(async (data) => {
+        const serverLic = data?.success ? (data.license as LicenseInfo | undefined) : undefined;
+        const merged = await syncAndLoadPersistentLicenseInfo(serverLic);
+        applyAndEmitLicense(merged);
+        if (data?.scriptUrl && !getSavedLicenseScriptUrl()) {
           setLicenseScriptUrl(data.scriptUrl);
           saveLicenseScriptUrl(data.scriptUrl);
         }
       })
-      .catch(() => {
-        // Static web hosting fallback
+      .catch(async () => {
+        const merged = await syncAndLoadPersistentLicenseInfo();
+        applyAndEmitLicense(merged);
       });
   }, []);
 
@@ -506,57 +512,15 @@ export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({ onNavigateMode
     setIsActivatingLicense(true);
     setLicenseFeedback(null);
     try {
-      // 1. Ưu tiên kích hoạt qua backend Node/Windows (nhận diện HWID phần cứng BHT-PC-...)
-      const backend = await postBackendLicenseApi('/api/license/activate', {
-        licenseKey: cleanKey,
-        scriptUrl: effectiveScriptUrl,
-      });
-      if (backend.handled) {
-        if (!backend.ok || !backend.payload?.ok) {
-          throw new Error(backend.payload?.error || 'Kích hoạt bản quyền thất bại.');
-        }
-        const updated = backend.payload.license as LicenseInfo;
-        setLicenseInfo(updated);
-        saveLicenseInfo(updated);
-        setLicenseKeyInput('');
-        setLicenseFeedback({ type: 'success', text: backend.payload.message || 'Kích hoạt bản quyền thành công!' });
-        return;
+      const res = await activateLicenseShared(cleanKey, effectiveScriptUrl);
+      if (res.license) {
+        applyAndEmitLicense(res.license);
       }
-
-      // 2. Fallback gọi trực tiếp Google Apps Script (Web tĩnh hoặc server cũ chưa có API /api/license/*)
-      if (!effectiveScriptUrl) {
-        throw new Error(
-          'Chưa cấu hình Link Google Apps Script (/exec). Vui lòng mở "Cài đặt Google Sheet" để dán URL kết nối bảng QUẢN LÝ BẢN QUYỀN BHT MATRIX.'
-        );
+      if (!res.ok) {
+        throw new Error(res.message || 'Kích hoạt bản quyền thất bại.');
       }
-      const hwid = licenseInfo.hwid || getOrCreateClientHwid();
-      const remote = await callLicenseAppsScriptDirect(effectiveScriptUrl, {
-        action: 'activate',
-        licenseKey: cleanKey,
-        hwid,
-      });
-      if (!remote?.ok) {
-        throw new Error(remote?.message || 'Kích hoạt bản quyền thất bại.');
-      }
-      const updated: LicenseInfo = {
-        active: true,
-        status: 'active',
-        licenseKey: String(remote.licenseKey || cleanKey).trim(),
-        customerName: String(remote.customerName || '').trim(),
-        contact: String(remote.contact || '').trim(),
-        durationDays: typeof remote.durationDays === 'number' ? remote.durationDays : Number(remote.durationDays) || 0,
-        activatedAt: String(remote.activatedAt || '').trim(),
-        expiresAt: String(remote.expiresAt || '').trim(),
-        hwid,
-        lastCheckedAt: String(remote.lastCheckedAt || '').trim(),
-        note: String(remote.note || '').trim(),
-        scriptUrl: effectiveScriptUrl,
-        message: String(remote.message || 'Kích hoạt bản quyền thành công!'),
-      };
-      setLicenseInfo(updated);
-      saveLicenseInfo(updated);
       setLicenseKeyInput('');
-      setLicenseFeedback({ type: 'success', text: updated.message || 'Kích hoạt bản quyền thành công!' });
+      setLicenseFeedback({ type: 'success', text: res.message || 'Kích hoạt bản quyền thành công!' });
     } catch (err: any) {
       setLicenseFeedback({ type: 'error', text: err?.message || 'Kích hoạt bản quyền không thành công.' });
     } finally {
@@ -570,59 +534,14 @@ export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({ onNavigateMode
     setIsVerifyingLicense(true);
     setLicenseFeedback(null);
     try {
-      const backend = await postBackendLicenseApi('/api/license/verify', {
-        licenseKey: licenseInfo.licenseKey,
-        scriptUrl: effectiveScriptUrl,
-      });
-      if (backend.handled) {
-        if (backend.payload?.license) {
-          setLicenseInfo(backend.payload.license);
-          saveLicenseInfo(backend.payload.license);
-        }
-        if (!backend.ok || !backend.payload?.ok) {
-          throw new Error(backend.payload?.error || 'Bản quyền không còn hợp lệ.');
-        }
-        setLicenseFeedback({ type: 'success', text: backend.payload.message || 'Bản quyền đang hoạt động hợp lệ!' });
-        return;
+      const res = await verifyLicenseShared(licenseInfo, effectiveScriptUrl);
+      if (res.license) {
+        applyAndEmitLicense(res.license);
       }
-
-      if (!effectiveScriptUrl) {
-        throw new Error('Chưa có Link Google Apps Script (/exec) để kiểm tra trực tuyến.');
+      if (!res.ok) {
+        throw new Error(res.message || 'Bản quyền không còn hợp lệ.');
       }
-      const hwid = licenseInfo.hwid || getOrCreateClientHwid();
-      const remote = await callLicenseAppsScriptDirect(effectiveScriptUrl, {
-        action: 'verify',
-        licenseKey: licenseInfo.licenseKey,
-        hwid,
-      });
-      if (!remote?.ok) {
-        const code = String(remote?.code || '');
-        const invalidInfo: LicenseInfo = {
-          ...licenseInfo,
-          active: false,
-          status: code === 'LOCKED' ? 'locked' : code === 'EXPIRED' ? 'expired' : code === 'HWID_MISMATCH' ? 'mismatch' : 'unactivated',
-          lastCheckedAt: new Date().toLocaleString('vi-VN'),
-          message: remote?.message || 'Bản quyền không còn hợp lệ.',
-        };
-        setLicenseInfo(invalidInfo);
-        saveLicenseInfo(invalidInfo);
-        throw new Error(invalidInfo.message);
-      }
-      const updated: LicenseInfo = {
-        ...licenseInfo,
-        active: true,
-        status: 'active',
-        customerName: String(remote.customerName || licenseInfo.customerName || ''),
-        contact: String(remote.contact || licenseInfo.contact || ''),
-        durationDays: typeof remote.durationDays === 'number' ? remote.durationDays : licenseInfo.durationDays,
-        expiresAt: String(remote.expiresAt || licenseInfo.expiresAt || ''),
-        lastCheckedAt: String(remote.lastCheckedAt || new Date().toLocaleString('vi-VN')),
-        note: String(remote.note || licenseInfo.note || ''),
-        message: String(remote.message || 'Bản quyền hợp lệ.'),
-      };
-      setLicenseInfo(updated);
-      saveLicenseInfo(updated);
-      setLicenseFeedback({ type: 'success', text: updated.message || 'Bản quyền đang hoạt động hợp lệ!' });
+      setLicenseFeedback({ type: 'success', text: res.message || 'Bản quyền đang hoạt động hợp lệ!' });
     } catch (err: any) {
       setLicenseFeedback({ type: 'error', text: err?.message || 'Không thể kiểm tra bản quyền.' });
     } finally {
@@ -631,20 +550,22 @@ export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({ onNavigateMode
   };
 
   const handleDeactivateLicense = async () => {
+    let serverResetLic: LicenseInfo | null = null;
     try {
-      await fetch('/api/license/deactivate', { method: 'POST' });
+      const resp = await fetch('/api/license/deactivate', { method: 'POST' });
+      const ctype = resp.headers.get('content-type') || '';
+      if (resp.ok && ctype.includes('application/json')) {
+        const data = await resp.json();
+        if (data?.license) serverResetLic = data.license;
+      }
     } catch {}
     clearSavedLicenseInfo();
-    const hwid = licenseInfo.hwid || getOrCreateClientHwid();
-    const resetInfo: LicenseInfo = {
-      active: false,
-      status: 'unactivated',
-      licenseKey: '',
-      hwid,
-      scriptUrl: licenseScriptUrl,
-    };
-    setLicenseInfo(resetInfo);
-    setLicenseFeedback({ type: 'info', text: 'Đã gỡ Key bản quyền khỏi máy này.' });
+    const updated = await syncAndLoadPersistentLicenseInfo(serverResetLic);
+    applyAndEmitLicense(updated);
+    setLicenseFeedback({
+      type: 'info',
+      text: 'Đã gỡ Key bản quyền khỏi máy này. Để tiếp tục sử dụng, vui lòng nhập Mã Key mới.',
+    });
   };
 
   return (
@@ -967,17 +888,23 @@ export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({ onNavigateMode
               </div>
               <span
                 className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                  licenseInfo.active
+                  licenseInfo.active && licenseInfo.status === 'active'
                     ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                    : licenseInfo.status === 'locked'
+                    : licenseInfo.status === 'trial'
+                    ? 'bg-sky-100 text-sky-800 border-sky-300'
+                    : licenseInfo.status === 'locked' || licenseInfo.status === 'trial_expired'
                     ? 'bg-rose-100 text-rose-800 border-rose-300'
                     : licenseInfo.status === 'expired'
                     ? 'bg-orange-100 text-orange-800 border-orange-300'
                     : 'bg-amber-100 text-amber-800 border-amber-300'
                 }`}
               >
-                {licenseInfo.active
+                {licenseInfo.active && licenseInfo.status === 'active'
                   ? 'Đã kích hoạt'
+                  : licenseInfo.status === 'trial'
+                  ? `Dùng thử (${licenseInfo.trialDaysRemaining ?? 0} ngày)`
+                  : licenseInfo.status === 'trial_expired'
+                  ? 'Hết dùng thử'
                   : licenseInfo.status === 'locked'
                   ? 'Key đã khóa'
                   : licenseInfo.status === 'expired'
@@ -989,6 +916,27 @@ export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({ onNavigateMode
             </div>
 
             <div className="p-4 sm:p-5 space-y-3.5 text-xs">
+              {!licenseInfo.licenseKey && (
+                <div
+                  className={`p-3 rounded-xl border text-[11px] leading-relaxed ${
+                    licenseInfo.status === 'trial'
+                      ? 'bg-sky-50 border-sky-200 text-sky-900'
+                      : 'bg-rose-50 border-rose-300 text-rose-900'
+                  }`}
+                >
+                  {licenseInfo.status === 'trial' ? (
+                    <span>
+                      <strong>Chế độ dùng thử miễn phí ({DEFAULT_TRIAL_DAYS} ngày):</strong> Thiết bị còn{' '}
+                      <strong>{licenseInfo.trialDaysRemaining ?? 0} ngày</strong> sử dụng (đến hết{' '}
+                      <strong>{licenseInfo.expiresAt}</strong>). Sau thời hạn này, phần mềm sẽ khóa cho đến khi bạn kích hoạt Key bản quyền.
+                    </span>
+                  ) : (
+                    <span>
+                      <strong>Hết quyền dùng thử:</strong> Thời gian dùng thử miễn phí ({DEFAULT_TRIAL_DAYS} ngày) trên thiết bị này đã kết thúc (gỡ bỏ cài đặt lại cũng không cấp lại ngày dùng thử). Vui lòng nhập Mã Key để mở khóa.
+                    </span>
+                  )}
+                </div>
+              )}
               {/* Machine HWID box */}
               <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
                 <div className="min-w-0">

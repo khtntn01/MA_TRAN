@@ -79,8 +79,11 @@ import {
   LICENSE_SHEET_NAME,
   LICENSE_TAB_NAME,
   LicenseInfo,
+  LicenseStatus,
+  formatVnDateFromMs,
   normalizeAppsScriptUrl,
 } from './src/utils/licenseManager';
+import { createLicenseStore } from './src/server/licenseGuard';
 
 dotenv.config();
 
@@ -93,9 +96,12 @@ process.on('unhandledRejection', (reason, promise) => {
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3890;
+const licenseStore = createLicenseStore();
+const requireActiveLicense = licenseStore.createExpressGuardMiddleware();
 
 app.post(
   '/api/extract-textbook-binary',
+  requireActiveLicense,
   express.raw({ type: ['application/octet-stream', 'application/pdf'], limit: '300mb' }),
   async (req, res) => {
     try {
@@ -560,69 +566,16 @@ app.post('/api/apply-update', async (req, res) => {
 // =========================================================================
 // QUẢN LÝ BẢN QUYỀN & KÍCH HOẠT KEY (GOOGLE SHEET: QUẢN LÝ BẢN QUYỀN BHT MATRIX)
 // =========================================================================
-let cachedMachineHwid = '';
 function getMachineHwidServer(): string {
-  if (cachedMachineHwid) return cachedMachineHwid;
-  let winGuid = '';
-  if (process.platform === 'win32') {
-    try {
-      const regOut = execFileSync(
-        'reg',
-        ['query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography', '/v', 'MachineGuid'],
-        { encoding: 'utf8', timeout: 2500 }
-      );
-      const m = regOut.match(/MachineGuid\s+REG_\w+\s+([^\r\n]+)/i);
-      if (m && m[1]) winGuid = m[1].trim();
-    } catch {
-      // Fallback sang thông số OS bên dưới
-    }
-  }
-  const nets = os.networkInterfaces();
-  const macs: string[] = [];
-  for (const list of Object.values(nets)) {
-    if (!Array.isArray(list)) continue;
-    for (const item of list) {
-      if (item && !item.internal && item.mac && item.mac !== '00:00:00:00:00:00') {
-        macs.push(item.mac);
-      }
-    }
-  }
-  const rawSeed = [
-    winGuid,
-    os.hostname(),
-    os.platform(),
-    os.arch(),
-    os.cpus()?.[0]?.model || '',
-    macs.sort().slice(0, 2).join(','),
-  ].join('|');
-  const hash = crypto.createHash('sha256').update(rawSeed).digest('hex').toUpperCase();
-  cachedMachineHwid = `BHT-PC-${hash.slice(0, 4)}-${hash.slice(4, 8)}-${hash.slice(8, 12)}`;
-  return cachedMachineHwid;
+  return licenseStore.hwid;
 }
 
-function getLicenseStorageFilePath(): string {
-  const baseDir =
-    process.platform === 'win32'
-      ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'BHT_MATRIX', 'data')
-      : path.join(os.homedir(), '.bht-matrix', 'data');
-  return path.join(baseDir, 'license.json');
+function readStoredLicenseServer(): LicenseInfo {
+  return licenseStore.getStatus();
 }
 
-function readStoredLicenseServer(): Partial<LicenseInfo> & { scriptUrl?: string } {
-  try {
-    const fp = getLicenseStorageFilePath();
-    if (!fs.existsSync(fp)) return {};
-    const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeStoredLicenseServer(data: Partial<LicenseInfo> & { scriptUrl?: string }): void {
-  const fp = getLicenseStorageFilePath();
-  fs.mkdirSync(path.dirname(fp), { recursive: true });
-  fs.writeFileSync(fp, JSON.stringify(data, null, 2), 'utf8');
+function writeStoredLicenseServer(data: Partial<LicenseInfo>, serverNowMs?: number): LicenseInfo {
+  return licenseStore.saveUpdate(data, serverNowMs);
 }
 
 function resolveEffectiveLicenseScriptUrl(overrideUrl?: string): string {
@@ -694,9 +647,15 @@ async function callGoogleAppsScriptServer(
     if (!resp.ok) {
       throw new Error(`Google Apps Script trả về lỗi HTTP ${resp.status}.`);
     }
+    const dateHdr = resp.headers.get('date');
+    const hdrMs = dateHdr ? Date.parse(dateHdr) : NaN;
     const text = await resp.text();
     try {
-      return JSON.parse(text);
+      const json = JSON.parse(text);
+      if (json && typeof json === 'object' && Number.isFinite(hdrMs) && !json.serverNowMs) {
+        json.serverNowMs = hdrMs;
+      }
+      return json;
     } catch {
       throw new Error(
         'Google Apps Script chưa trả về JSON hợp lệ. Vui lòng kiểm tra lại quyền truy cập Web App ("Bất kỳ ai" / "Anyone").'
@@ -709,26 +668,15 @@ async function callGoogleAppsScriptServer(
 
 app.get('/api/license/status', (req, res) => {
   const hwid = getMachineHwidServer();
-  const stored = readStoredLicenseServer();
+  const license = readStoredLicenseServer();
   const scriptUrl = resolveEffectiveLicenseScriptUrl();
   res.json({
     success: true,
     hwid,
     scriptUrl,
     license: {
-      active: Boolean(stored.active),
-      status: stored.status || (stored.active ? 'active' : 'unactivated'),
-      licenseKey: stored.licenseKey || '',
-      customerName: stored.customerName || '',
-      contact: stored.contact || '',
-      durationDays: typeof stored.durationDays === 'number' ? stored.durationDays : undefined,
-      activatedAt: stored.activatedAt || '',
-      expiresAt: stored.expiresAt || '',
-      hwid: stored.hwid || hwid,
-      lastCheckedAt: stored.lastCheckedAt || '',
-      note: stored.note || '',
-      scriptUrl,
-      message: stored.message || '',
+      ...license,
+      scriptUrl: license.scriptUrl || scriptUrl,
     },
   });
 });
@@ -757,6 +705,7 @@ app.post('/api/license/activate', async (req, res) => {
     const customUrl = String(req.body?.scriptUrl || '').trim();
     const effectiveUrl = resolveEffectiveLicenseScriptUrl(customUrl);
     const hwid = getMachineHwidServer();
+    const current = readStoredLicenseServer();
 
     if (!licenseKey) {
       return res.status(400).json({ error: 'Vui lòng nhập Mã Key bản quyền.' });
@@ -773,6 +722,7 @@ app.post('/api/license/activate', async (req, res) => {
       licenseKey,
       hwid,
     });
+    const remoteNowMs = typeof remote?.serverNowMs === 'number' ? remote.serverNowMs : Date.now();
 
     if (!remote?.ok) {
       return res.status(400).json({
@@ -783,29 +733,52 @@ app.post('/api/license/activate', async (req, res) => {
       });
     }
 
-    const licenseInfo: LicenseInfo = {
-      active: true,
-      status: 'active',
-      licenseKey: String(remote.licenseKey || licenseKey).trim(),
-      customerName: String(remote.customerName || '').trim(),
-      contact: String(remote.contact || '').trim(),
-      durationDays: typeof remote.durationDays === 'number' ? remote.durationDays : Number(remote.durationDays) || 0,
-      activatedAt: String(remote.activatedAt || '').trim(),
-      expiresAt: String(remote.expiresAt || '').trim(),
-      hwid,
-      lastCheckedAt: String(remote.lastCheckedAt || '').trim(),
-      note: String(remote.note || '').trim(),
-      scriptUrl: effectiveUrl,
-      message: String(remote.message || 'Kích hoạt bản quyền thành công!'),
-    };
-    writeStoredLicenseServer(licenseInfo);
+    const durationDays = typeof remote.durationDays === 'number' ? remote.durationDays : Number(remote.durationDays) || 0;
+    let expiresAt = String(remote.expiresAt || '').trim();
+    if (durationDays === 0) expiresAt = 'Vĩnh viễn';
+    else if (!expiresAt && durationDays > 0) {
+      expiresAt = formatVnDateFromMs(remoteNowMs + durationDays * 24 * 60 * 60 * 1000);
+    }
+
+    const saved = writeStoredLicenseServer(
+      {
+        ...current,
+        active: true,
+        status: 'active',
+        licenseKey: String(remote.licenseKey || licenseKey).trim(),
+        customerName: String(remote.customerName || '').trim(),
+        contact: String(remote.contact || '').trim(),
+        durationDays,
+        activatedAt: String(remote.activatedAt || '').trim(),
+        expiresAt,
+        hwid,
+        lastCheckedAt: String(remote.lastCheckedAt || '').trim(),
+        note: String(remote.note || '').trim(),
+        scriptUrl: effectiveUrl,
+        trialUsed: true,
+        clockTampered: false,
+        lastSeenMs: remoteNowMs,
+        message: String(remote.message || 'Kích hoạt bản quyền thành công!'),
+      },
+      remoteNowMs
+    );
+
+    if (!saved.accessAllowed) {
+      return res.status(400).json({
+        ok: false,
+        code: 'EXPIRED',
+        error: saved.message || 'Mã Key này đã hết hạn.',
+        license: saved,
+        hwid,
+      });
+    }
 
     return res.json({
       success: true,
       ok: true,
-      message: licenseInfo.message,
+      message: saved.message || 'Kích hoạt bản quyền thành công!',
       hwid,
-      license: licenseInfo,
+      license: saved,
     });
   } catch (error: any) {
     return res.status(400).json({ error: extractErrorMessage(error) });
@@ -832,29 +805,31 @@ app.post('/api/license/verify', async (req, res) => {
       licenseKey,
       hwid,
     });
+    const remoteNowMs = typeof remote?.serverNowMs === 'number' ? remote.serverNowMs : Date.now();
 
     if (!remote?.ok) {
       const code = String(remote?.code || '');
-      const statusMap: Record<string, LicenseInfo['status']> = {
+      const statusMap: Record<string, LicenseStatus> = {
         LOCKED: 'locked',
         EXPIRED: 'expired',
         HWID_MISMATCH: 'mismatch',
+        NOT_FOUND: 'expired',
       };
-      const updatedInvalid: LicenseInfo = {
-        active: false,
-        status: statusMap[code] || 'unactivated',
-        licenseKey,
-        customerName: stored.customerName || '',
-        contact: stored.contact || '',
-        durationDays: stored.durationDays,
-        activatedAt: stored.activatedAt || '',
-        expiresAt: stored.expiresAt || '',
-        hwid,
-        lastCheckedAt: new Date().toLocaleString('vi-VN'),
-        scriptUrl: effectiveUrl,
-        message: remote?.message || 'Bản quyền không còn hợp lệ.',
-      };
-      writeStoredLicenseServer(updatedInvalid);
+      const updatedInvalid = writeStoredLicenseServer(
+        {
+          ...stored,
+          active: false,
+          status: statusMap[code] || 'expired',
+          licenseKey,
+          hwid,
+          trialUsed: true,
+          lastSeenMs: remoteNowMs,
+          lastCheckedAt: new Date(remoteNowMs).toLocaleString('vi-VN'),
+          scriptUrl: effectiveUrl,
+          message: remote?.message || 'Bản quyền không còn hợp lệ.',
+        },
+        remoteNowMs
+      );
       return res.status(400).json({
         ok: false,
         code,
@@ -863,49 +838,83 @@ app.post('/api/license/verify', async (req, res) => {
       });
     }
 
-    const licenseInfo: LicenseInfo = {
-      active: true,
-      status: 'active',
-      licenseKey: String(remote.licenseKey || licenseKey).trim(),
-      customerName: String(remote.customerName || stored.customerName || '').trim(),
-      contact: String(remote.contact || stored.contact || '').trim(),
-      durationDays: typeof remote.durationDays === 'number' ? remote.durationDays : Number(remote.durationDays) || 0,
-      activatedAt: String(remote.activatedAt || stored.activatedAt || '').trim(),
-      expiresAt: String(remote.expiresAt || stored.expiresAt || '').trim(),
-      hwid,
-      lastCheckedAt: String(remote.lastCheckedAt || '').trim(),
-      note: String(remote.note || stored.note || '').trim(),
-      scriptUrl: effectiveUrl,
-      message: String(remote.message || 'Bản quyền đang hoạt động hợp lệ.'),
-    };
-    writeStoredLicenseServer(licenseInfo);
+    const durationDays = typeof remote.durationDays === 'number' ? remote.durationDays : Number(remote.durationDays) || 0;
+    let expiresAt = String(remote.expiresAt || stored.expiresAt || '').trim();
+    if (durationDays === 0) expiresAt = 'Vĩnh viễn';
+    else if (!expiresAt && durationDays > 0) {
+      expiresAt = formatVnDateFromMs(remoteNowMs + durationDays * 24 * 60 * 60 * 1000);
+    }
+
+    const saved = writeStoredLicenseServer(
+      {
+        ...stored,
+        active: true,
+        status: 'active',
+        licenseKey: String(remote.licenseKey || licenseKey).trim(),
+        customerName: String(remote.customerName || stored.customerName || '').trim(),
+        contact: String(remote.contact || stored.contact || '').trim(),
+        durationDays,
+        activatedAt: String(remote.activatedAt || stored.activatedAt || '').trim(),
+        expiresAt,
+        hwid,
+        lastCheckedAt: String(remote.lastCheckedAt || '').trim(),
+        note: String(remote.note || stored.note || '').trim(),
+        scriptUrl: effectiveUrl,
+        trialUsed: true,
+        clockTampered: false,
+        lastSeenMs: remoteNowMs,
+        message: String(remote.message || 'Bản quyền đang hoạt động hợp lệ.'),
+      },
+      remoteNowMs
+    );
+
+    if (!saved.accessAllowed) {
+      return res.status(400).json({
+        ok: false,
+        code: 'EXPIRED',
+        error: saved.message || 'Mã Key bản quyền đã hết hạn.',
+        license: saved,
+      });
+    }
 
     return res.json({
       success: true,
       ok: true,
-      message: licenseInfo.message,
-      license: licenseInfo,
+      message: saved.message || 'Bản quyền đang hoạt động hợp lệ!',
+      license: saved,
     });
   } catch (error: any) {
     return res.status(400).json({ error: extractErrorMessage(error) });
   }
 });
 
-app.post('/api/license/deactivate', (req, res) => {
-  const hwid = getMachineHwidServer();
-  const stored = readStoredLicenseServer();
-  const scriptUrl = resolveEffectiveLicenseScriptUrl();
-  const resetInfo: LicenseInfo = {
-    active: false,
-    status: 'unactivated',
-    licenseKey: '',
-    hwid,
-    scriptUrl: stored.scriptUrl || scriptUrl,
-    message: 'Đã gỡ thông tin bản quyền khỏi thiết bị này.',
-  };
-  writeStoredLicenseServer(resetInfo);
+app.post('/api/license/deactivate', (_req, res) => {
+  const resetInfo = licenseStore.deactivateKey();
   res.json({ success: true, license: resetInfo });
 });
+
+// Khóa toàn bộ API nghiệp vụ khi hết hạn bản quyền hoặc hết ngày dùng thử
+app.use(
+  [
+    '/api/generate-matrix',
+    '/api/generate-gdpt-objectives',
+    '/api/parse-curriculum-file',
+    '/api/extract-textbook-content',
+    '/api/fetch-textbook-link',
+    '/api/parse-exam-file',
+    '/api/generate-similar-exams',
+    '/api/generate-exam-paper',
+    '/api/regenerate-diagram',
+    '/api/generate-traditional-exam',
+    '/api/regenerate-traditional-exam-paper',
+    '/api/solve-traditional-answers',
+    '/api/analyze-uploaded-matrix',
+    '/api/generate-exam-from-uploaded-matrix',
+    '/api/search-educational-images',
+    '/api/generate-question-image',
+  ],
+  requireActiveLicense
+);
 
 // Endpoint to verify API Key (supports user custom key test connection)
 app.post('/api/verify-api-key', async (req, res) => {
