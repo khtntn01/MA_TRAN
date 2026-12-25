@@ -23,7 +23,6 @@ import {
   Cpu,
   Eye,
   EyeOff,
-  Link2,
   Trash2,
 } from 'lucide-react';
 import coffeeQrImg from '../assets/coffee-qr.jpg';
@@ -39,21 +38,12 @@ import {
   parseGitHubRepoSlug,
 } from '../version';
 import {
-  DEFAULT_LICENSE_SCRIPT_URL,
   DEFAULT_TRIAL_DAYS,
-  LICENSE_SHEET_NAME,
-  LICENSE_TAB_NAME,
   LicenseInfo,
   activateLicenseShared,
-  callLicenseAppsScriptDirect,
   clearSavedLicenseInfo,
-  getOrCreateClientHwid,
-  getSavedLicenseScriptUrl,
   loadSavedLicenseInfo,
   maskLicenseKey,
-  normalizeAppsScriptUrl,
-  postBackendLicenseApi,
-  saveLicenseScriptUrl,
   syncAndLoadPersistentLicenseInfo,
   verifyLicenseShared,
 } from '../utils/licenseManager';
@@ -105,15 +95,12 @@ export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({
   });
   const zipInputRef = useRef<HTMLInputElement | null>(null);
 
-  // License & Google Sheet management state
+  // License & activation state
   const [licenseInfo, setLicenseInfo] = useState<LicenseInfo>(() => externalLicenseInfo || loadSavedLicenseInfo());
   const [licenseKeyInput, setLicenseKeyInput] = useState<string>('');
-  const [licenseScriptUrl, setLicenseScriptUrl] = useState<string>(() => getSavedLicenseScriptUrl());
-  const [showLicenseSettings, setShowLicenseSettings] = useState<boolean>(false);
   const [showFullLicenseKey, setShowFullLicenseKey] = useState<boolean>(false);
   const [isActivatingLicense, setIsActivatingLicense] = useState<boolean>(false);
   const [isVerifyingLicense, setIsVerifyingLicense] = useState<boolean>(false);
-  const [isTestingScript, setIsTestingScript] = useState<boolean>(false);
   const [licenseFeedback, setLicenseFeedback] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
 
   const applyAndEmitLicense = (next: LicenseInfo) => {
@@ -157,10 +144,6 @@ export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({
         const serverLic = data?.success ? (data.license as LicenseInfo | undefined) : undefined;
         const merged = await syncAndLoadPersistentLicenseInfo(serverLic);
         applyAndEmitLicense(merged);
-        if (data?.scriptUrl && !getSavedLicenseScriptUrl()) {
-          setLicenseScriptUrl(data.scriptUrl);
-          saveLicenseScriptUrl(data.scriptUrl);
-        }
       })
       .catch(async () => {
         const merged = await syncAndLoadPersistentLicenseInfo();
@@ -458,61 +441,17 @@ export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({
     }
   };
 
-  const handleTestLicenseScript = async () => {
-    const cleanUrl = normalizeAppsScriptUrl(licenseScriptUrl || DEFAULT_LICENSE_SCRIPT_URL);
-    if (!cleanUrl) {
-      setLicenseFeedback({
-        type: 'error',
-        text: 'Vui lòng dán URL Web App (/exec) từ Google Apps Script của bảng QUẢN LÝ BẢN QUYỀN BHT MATRIX.',
-      });
-      return;
-    }
-    saveLicenseScriptUrl(cleanUrl);
-    setLicenseScriptUrl(cleanUrl);
-    setIsTestingScript(true);
-    setLicenseFeedback(null);
-    try {
-      const backend = await postBackendLicenseApi('/api/license/ping', { scriptUrl: cleanUrl });
-      if (backend.handled) {
-        if (!backend.ok) throw new Error(backend.payload?.error || 'Không kết nối được tới Google Sheet.');
-        setLicenseFeedback({
-          type: 'success',
-          text: `${backend.payload.data?.message || 'Kết nối thành công!'} (Đang có ${backend.payload.data?.totalKeys ?? 0} Key trong ${LICENSE_TAB_NAME}).`,
-        });
-        return;
-      }
-
-      const directRes = await callLicenseAppsScriptDirect(cleanUrl, { action: 'ping' });
-      if (!directRes?.ok) {
-        throw new Error(directRes?.message || 'Google Sheet chưa phản hồi hợp lệ.');
-      }
-      setLicenseFeedback({
-        type: 'success',
-        text: `${directRes.message || 'Kết nối thành công!'} (Đang có ${directRes.totalKeys ?? 0} Key trong ${LICENSE_TAB_NAME}).`,
-      });
-    } catch (err: any) {
-      setLicenseFeedback({
-        type: 'error',
-        text: err?.message || 'Không thể kết nối Google Apps Script.',
-      });
-    } finally {
-      setIsTestingScript(false);
-    }
-  };
-
   const handleActivateLicense = async () => {
     const cleanKey = licenseKeyInput.trim().toUpperCase();
     if (!cleanKey) {
       setLicenseFeedback({ type: 'error', text: 'Vui lòng nhập Mã Key bản quyền.' });
       return;
     }
-    const effectiveScriptUrl = normalizeAppsScriptUrl(licenseScriptUrl || DEFAULT_LICENSE_SCRIPT_URL);
-    if (effectiveScriptUrl) saveLicenseScriptUrl(effectiveScriptUrl);
 
     setIsActivatingLicense(true);
     setLicenseFeedback(null);
     try {
-      const res = await activateLicenseShared(cleanKey, effectiveScriptUrl);
+      const res = await activateLicenseShared(cleanKey);
       if (res.license) {
         applyAndEmitLicense(res.license);
       }
@@ -530,11 +469,10 @@ export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({
 
   const handleVerifyLicense = async () => {
     if (!licenseInfo.licenseKey) return;
-    const effectiveScriptUrl = normalizeAppsScriptUrl(licenseScriptUrl || licenseInfo.scriptUrl || DEFAULT_LICENSE_SCRIPT_URL);
     setIsVerifyingLicense(true);
     setLicenseFeedback(null);
     try {
-      const res = await verifyLicenseShared(licenseInfo, effectiveScriptUrl);
+      const res = await verifyLicenseShared(licenseInfo);
       if (res.license) {
         applyAndEmitLicense(res.license);
       }
@@ -1072,78 +1010,11 @@ export const BuyMeCoffeeView: React.FC<BuyMeCoffeeViewProps> = ({
                   </button>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-0.5">
-                  <span className="text-[11px] text-slate-500 flex items-center gap-1">
-                    {normalizeAppsScriptUrl(licenseScriptUrl || DEFAULT_LICENSE_SCRIPT_URL) ? (
-                      <>
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        <span className="text-emerald-800 font-semibold">
-                          Đã kết nối sẵn Sheet {LICENSE_SHEET_NAME}
-                        </span>
-                      </>
-                    ) : (
-                      'Chưa gắn link Google Sheet Apps Script (/exec).'
-                    )}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowLicenseSettings((v) => !v)}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 hover:text-indigo-900 cursor-pointer shrink-0"
-                  >
-                    <Link2 className="w-3.5 h-3.5" />
-                    <span>{showLicenseSettings ? 'Ẩn cài đặt Sheet' : 'Cài đặt Google Sheet (/exec)'}</span>
-                  </button>
+                <div className="flex items-center gap-1.5 pt-0.5 text-[11px] text-emerald-800 font-semibold">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>Tự động kích hoạt &amp; xác thực bản quyền trực tuyến</span>
                 </div>
               </div>
-
-              {/* Google Apps Script Web App URL Settings */}
-              {showLicenseSettings && (
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-[11px]">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="block font-bold text-slate-700">
-                      Link Web App Google Apps Script của bảng <span className="text-emerald-700">{LICENSE_SHEET_NAME}</span>:
-                    </label>
-                    {DEFAULT_LICENSE_SCRIPT_URL && licenseScriptUrl.trim() !== DEFAULT_LICENSE_SCRIPT_URL && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLicenseScriptUrl(DEFAULT_LICENSE_SCRIPT_URL);
-                          saveLicenseScriptUrl(DEFAULT_LICENSE_SCRIPT_URL);
-                        }}
-                        className="text-[10px] font-bold text-indigo-700 hover:underline shrink-0 cursor-pointer"
-                      >
-                        Dùng link mặc định
-                      </button>
-                    )}
-                  </div>
-                  <input
-                    type="url"
-                    value={licenseScriptUrl}
-                    onChange={(e) => {
-                      setLicenseScriptUrl(e.target.value);
-                      saveLicenseScriptUrl(e.target.value);
-                    }}
-                    placeholder="https://script.google.com/macros/s/.../exec"
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:border-indigo-500"
-                  />
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] text-slate-500">
-                      {DEFAULT_LICENSE_SCRIPT_URL
-                        ? 'Đã tích hợp sẵn link mặc định của tác giả (có thể bấm để kiểm tra).'
-                        : 'Dán đường dẫn Web App Google Apps Script (/exec).'}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={isTestingScript}
-                      onClick={handleTestLicenseScript}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-900 disabled:opacity-60 text-white font-bold shrink-0 cursor-pointer"
-                    >
-                      <RefreshCw className={`w-3 h-3 ${isTestingScript ? 'animate-spin' : ''}`} />
-                      <span>{isTestingScript ? 'Đang thử...' : 'Lưu & Thử kết nối'}</span>
-                    </button>
-                  </div>
-                </div>
-              )}
 
               {/* Feedback banner */}
               {licenseFeedback && (

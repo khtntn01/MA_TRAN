@@ -190,6 +190,7 @@ function readRegistryAnchor(
       encoding: 'utf8',
       timeout: 2000,
       windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
     });
     const firstInstallMatch = out.match(/FirstInstallMs\s+REG_\w+\s+([^\r\n]+)/i);
     const firstInstallMs = firstInstallMatch ? Number(firstInstallMatch[1].trim()) : undefined;
@@ -332,11 +333,11 @@ export function createLicenseStore(options: LicenseStoreOptions = {}) {
               });
               primaryMissingOrLegacy = true;
             } else {
-              // Đã có neo bảo vệ ở nơi khác nhưng file chính bị thay bằng file không chữ ký -> giữ nguyên neo bảo vệ, lấy scriptUrl nếu có
+              // Đã có neo ký HMAC hợp lệ ở backup/Registry -> bỏ qua mọi trường chưa ký ở file chính (chỉ lấy scriptUrl) và ký lại đồng bộ
               if (rawPrimary.scriptUrl) {
                 candidates.push({ scriptUrl: String(rawPrimary.scriptUrl) });
               }
-              tampered = true;
+              primaryMissingOrLegacy = true;
             }
           }
         }
