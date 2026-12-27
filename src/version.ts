@@ -1,4 +1,4 @@
-export const APP_VERSION = '1.2.10';
+export const APP_VERSION = '1.2.11';
 export const APP_RELEASE_DATE = '2026-12-27';
 export const APP_BUILD_NAME = 'BHT MATRIX • Phiên bản GDPT 2018 • Web & Windows';
 
@@ -10,6 +10,7 @@ export const APP_BUILD_NAME = 'BHT MATRIX • Phiên bản GDPT 2018 • Web & W
 export const DEFAULT_GITHUB_REPO = 'khtntn01/MA_TRAN';
 
 export const APP_CHANGELOG: string[] = [
+  'Tăng tốc đột phá bước AI phân tích đề gốc ở Menu 2 (Tạo Đề Tương Tự): bỏ yêu cầu AI chép lại toàn bộ đề khi đã đọc sẵn văn bản từ .docx/.pdf, bật chế độ Thinking tối thiểu (fastMode), thu gọn ảnh xem trước gửi phân tích, trích xuất sẵn text PDF trên trình duyệt và thêm giới hạn thời gian chuyển model dự phòng tự động.',
   'Tăng tốc khởi động phần mềm nhanh gấp nhiều lần (nạp mô-đun nặng theo nhu cầu, tách gói giao diện nhẹ, giữ bộ nhớ đệm trình duyệt và kết nối tức thì khi server sẵn sàng).',
   'Nâng cấp AI ưu tiên model mới nhất, mạnh nhất và nhanh nhất của Google (Gemini Helium, Gemini 4 Neon, Gemini 4 Carbon) với chế độ phản hồi tốc độ cao.',
   'Khắc phục lỗi đã kích hoạt Key bản quyền mới thành công nhưng giao diện và các tính năng vẫn giữ trạng thái hết hạn của Key cũ trong bộ nhớ đệm.',

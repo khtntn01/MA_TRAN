@@ -159,6 +159,7 @@ async function callClientGeminiWithFallback(
     responseSchema?: any;
     preferredModel?: string;
     fastMode?: boolean;
+    timeoutMs?: number;
   }
 ) {
   if (typeof window !== 'undefined') {
@@ -204,11 +205,23 @@ async function callClientGeminiWithFallback(
           }
         }
 
-        const response = await ai.models.generateContent({
-          model,
-          contents: options.contents,
-          config,
-        });
+        const abortController = options.timeoutMs && options.timeoutMs > 0 ? new AbortController() : null;
+        let timeoutId: ReturnType<typeof setTimeout> | undefined;
+        if (abortController && options.timeoutMs) {
+          config.abortSignal = abortController.signal;
+          timeoutId = setTimeout(() => abortController.abort(), options.timeoutMs);
+        }
+
+        let response: any;
+        try {
+          response = await ai.models.generateContent({
+            model,
+            contents: options.contents,
+            config,
+          });
+        } finally {
+          if (timeoutId) clearTimeout(timeoutId);
+        }
 
         if (response && response.text) {
           return response;
@@ -217,6 +230,10 @@ async function callClientGeminiWithFallback(
         lastError = err;
         const msg = String(err?.message || err);
         const lowerMsg = msg.toLowerCase();
+        if (err?.name === 'AbortError' || lowerMsg.includes('aborted') || lowerMsg.includes('timeout')) {
+          clientUnavailableModelUntil.set(model, Date.now() + 60 * 1000);
+          break;
+        }
         if (
           !stripThinking &&
           attempt < 2 &&
@@ -1265,92 +1282,129 @@ QUY TẮC HÌNH VẼ: Nếu câu hỏi có hình vẽ/đồ thị/sơ đồ/hìn
         };
       }
 
+      const hasUsableFileText = Boolean(fileText && fileText.trim().length >= 80);
       const systemPrompt = `Bạn là chuyên gia khảo thí và đo lường đánh giá giáo dục hàng đầu của Bộ GD&ĐT Việt Nam theo Chương trình GDPT 2018 (Công văn 7991/BGDĐT-GDTrH, Thông tư 22/2021/TT-BGDĐT).
-Nhiệm vụ: Phân tích cấu trúc toàn diện của ĐỀ THI GỐC do giáo viên tải lên (bao gồm cả hình ảnh / đồ thị / sơ đồ có trong đề gốc).
-Hãy nhận diện:
+Nhiệm vụ: Phân tích nhanh & chính xác cấu trúc ĐỀ THI GỐC do giáo viên tải lên (bao gồm cả hình ảnh / đồ thị / sơ đồ có trong đề gốc).
+Trả về JSON gọn nhẹ với:
 1. Thông tin kỳ thi (detectedSubject, detectedGrade, detectedDuration, detectedTitle, detectedSchool).
 2. Cấu trúc câu hỏi (part1MC, part2TF, part3SA, part4Essay, totalEstimatedQuestions, totalEstimatedScore).
-3. questionImageMap: Liệt kê TẤT CẢ các câu hỏi trong đề gốc có chứa hình ảnh/đồ thị/sơ đồ hoặc dấu hiệu [HÌNH ẢNH ĐỀ GỐC #k] (questionNumber, part, hasImage, description, imageIndex).
-4. Tóm tắt súc tích: summary và topicsList.
-5. cleanExamText: Toàn bộ nội dung đề thi gốc đã được làm sạch, giữ nguyên các câu hỏi và các dấu hiệu [HÌNH ẢNH ĐỀ GỐC #k].`;
+3. questionImageMap: Liệt kê TẤT CẢ các câu hỏi trong đề gốc có chứa hình ảnh/đồ thị/sơ đồ hoặc dấu hiệu [HÌNH ẢNH ĐỀ GỐC #k] (questionNumber, part, hasImage, description ngắn gọn, imageIndex).
+4. Tóm tắt súc tích: summary (1-2 câu) và topicsList (3-6 chủ đề).${
+        hasUsableFileText
+          ? '\nKHÔNG cần chép lại toàn bộ đề thi vì hệ thống đã trích xuất sẵn văn bản đầy đủ.'
+          : '\n5. cleanExamText: Toàn bộ nội dung đề thi gốc trích xuất từ PDF scan, giữ nguyên các câu hỏi và dấu hiệu [HÌNH ẢNH ĐỀ GỐC #k].'
+      }`;
 
+      const canSendPdfInline = Boolean(
+        base64Data && isPdf && (!hasUsableFileText || base64Data.length <= 12 * 1024 * 1024)
+      );
       let contentsPayload: any;
-      if (base64Data && isPdf) {
+      if (canSendPdfInline) {
         contentsPayload = [
           { inlineData: { data: base64Data, mimeType: 'application/pdf' } },
           {
-            text: `Hãy trích xuất toàn bộ nội dung câu hỏi vào cleanExamText, nhận diện TẤT CẢ hình ảnh/đồ thị vào questionImageMap và phân tích cấu trúc đề thi trong PDF "${fileName || 'De_thi_goc.pdf'}".`,
+            text: hasUsableFileText
+              ? `Phân tích cấu trúc đề thi và nhận diện TẤT CẢ hình ảnh/đồ thị trong PDF "${fileName || 'De_thi_goc.pdf'}" (KHÔNG chép lại văn bản đề).\nVăn bản đã trích xuất:\n${(fileText || '').slice(0, 18000)}`
+              : `Hãy trích xuất toàn bộ nội dung câu hỏi vào cleanExamText, nhận diện TẤT CẢ hình ảnh/đồ thị vào questionImageMap và phân tích cấu trúc đề thi trong PDF "${fileName || 'De_thi_goc.pdf'}".`,
           },
         ];
       } else if (collectedImages.length > 0) {
         contentsPayload = [
           {
-            text: `Dưới đây là nội dung đề thi gốc "${fileName || 'Đề kiểm tra'}" (các dấu [HÌNH ẢNH ĐỀ GỐC #1], [#2]... ứng với các ảnh đính kèm theo thứ tự):\n\n${(fileText || '').slice(0, 28000)}`,
+            text: `Dưới đây là nội dung đề thi gốc "${fileName || 'Đề kiểm tra'}" (các dấu [HÌNH ẢNH ĐỀ GỐC #1], [#2]... ứng với các ảnh đính kèm theo thứ tự):\n\n${(fileText || '').slice(0, 22000)}`,
           },
           ...collectedImages.slice(0, 8).map((im) => ({
             inlineData: { data: im.base64Data, mimeType: im.mimeType },
           })),
         ];
       } else {
-        contentsPayload = `Dưới đây là nội dung tài liệu đề thi gốc "${fileName || 'Đề kiểm tra'}":\n\n${(fileText || '').slice(0, 30000)}`;
+        contentsPayload = `Dưới đây là nội dung tài liệu đề thi gốc "${fileName || 'Đề kiểm tra'}":\n\n${(fileText || '').slice(0, 24000)}`;
       }
 
-      try {
-        const response = await callClientGeminiWithFallback(ai, {
-          systemInstruction: systemPrompt,
-          contents: contentsPayload,
-          responseMimeType: 'application/json',
-          responseSchema: {
+      const baseSchemaProperties: any = {
+        detectedSubject: { type: Type.STRING },
+        detectedGrade: { type: Type.STRING },
+        detectedDuration: { type: Type.INTEGER },
+        detectedTitle: { type: Type.STRING },
+        detectedSchool: { type: Type.STRING },
+        summary: { type: Type.STRING },
+        totalEstimatedQuestions: { type: Type.INTEGER },
+        partCounts: {
+          type: Type.OBJECT,
+          properties: {
+            part1MC: { type: Type.INTEGER },
+            part2TF: { type: Type.INTEGER },
+            part3SA: { type: Type.INTEGER },
+            part4Essay: { type: Type.INTEGER },
+          },
+          required: ['part1MC', 'part2TF', 'part3SA', 'part4Essay'],
+        },
+        totalEstimatedScore: { type: Type.NUMBER },
+        topicsList: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+        },
+        questionImageMap: {
+          type: Type.ARRAY,
+          items: {
             type: Type.OBJECT,
             properties: {
-              detectedSubject: { type: Type.STRING },
-              detectedGrade: { type: Type.STRING },
-              detectedDuration: { type: Type.INTEGER },
-              detectedTitle: { type: Type.STRING },
-              detectedSchool: { type: Type.STRING },
-              summary: { type: Type.STRING },
-              totalEstimatedQuestions: { type: Type.INTEGER },
-              partCounts: {
-                type: Type.OBJECT,
-                properties: {
-                  part1MC: { type: Type.INTEGER },
-                  part2TF: { type: Type.INTEGER },
-                  part3SA: { type: Type.INTEGER },
-                  part4Essay: { type: Type.INTEGER },
-                },
-                required: ['part1MC', 'part2TF', 'part3SA', 'part4Essay'],
-              },
-              totalEstimatedScore: { type: Type.NUMBER },
-              topicsList: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-              },
-              questionImageMap: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    questionNumber: { type: Type.INTEGER },
-                    part: { type: Type.STRING },
-                    hasImage: { type: Type.BOOLEAN },
-                    description: { type: Type.STRING },
-                    imageIndex: { type: Type.INTEGER },
-                  },
-                  required: ['questionNumber', 'hasImage', 'description'],
-                },
-              },
-              cleanExamText: { type: Type.STRING },
+              questionNumber: { type: Type.INTEGER },
+              part: { type: Type.STRING },
+              hasImage: { type: Type.BOOLEAN },
+              description: { type: Type.STRING },
+              imageIndex: { type: Type.INTEGER },
             },
-            required: ['summary', 'totalEstimatedQuestions', 'partCounts', 'cleanExamText'],
+            required: ['questionNumber', 'hasImage', 'description'],
           },
-          preferredModel: 'gemini-helium',
-        });
+        },
+      };
+      if (!hasUsableFileText) {
+        baseSchemaProperties.cleanExamText = { type: Type.STRING };
+      }
+      const responseSchemaObj = {
+        type: Type.OBJECT,
+        properties: baseSchemaProperties,
+        required: hasUsableFileText
+          ? ['summary', 'totalEstimatedQuestions', 'partCounts']
+          : ['summary', 'totalEstimatedQuestions', 'partCounts', 'cleanExamText'],
+      };
+
+      try {
+        let response: any;
+        try {
+          response = await callClientGeminiWithFallback(ai, {
+            systemInstruction: systemPrompt,
+            contents: contentsPayload,
+            responseMimeType: 'application/json',
+            responseSchema: responseSchemaObj,
+            preferredModel: 'gemini-helium',
+            fastMode: true,
+            timeoutMs: hasUsableFileText ? (canSendPdfInline ? 25000 : 18000) : 45000,
+          });
+        } catch (primaryErr) {
+          if (hasUsableFileText && (canSendPdfInline || collectedImages.length > 0)) {
+            response = await callClientGeminiWithFallback(ai, {
+              systemInstruction: systemPrompt,
+              contents: `Phân tích cấu trúc đề thi gốc "${fileName || 'Đề kiểm tra'}" (KHÔNG chép lại đề):\n\n${(fileText || '').slice(0, 22000)}`,
+              responseMimeType: 'application/json',
+              responseSchema: responseSchemaObj,
+              preferredModel: 'gemini-helium',
+              fastMode: true,
+              timeoutMs: 15000,
+            });
+          } else {
+            throw primaryErr;
+          }
+        }
 
         const parsedAnalysis = safeParseJsonText(response.text || '{}', {});
         parsedAnalysis.fileName = fileName;
         if (
           fileText &&
-          (!parsedAnalysis.cleanExamText || parsedAnalysis.cleanExamText.trim().length < fileText.trim().length * 0.65)
+          (hasUsableFileText ||
+            !parsedAnalysis.cleanExamText ||
+            parsedAnalysis.cleanExamText.trim().length < fileText.trim().length * 0.65)
         ) {
           parsedAnalysis.cleanExamText = fileText.slice(0, 30000);
         }

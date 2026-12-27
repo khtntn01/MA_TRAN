@@ -47,7 +47,6 @@ import {
   parseQuestionsFromOriginalExamText,
   normalizeAndEnsureSimilarExamQuestions,
 } from '../utils/examVariantHelper';
-import mammoth from 'mammoth';
 import { isQuestionWithDiagram, isAnswerWithDiagram, generateSvgForQuestion, sanitizeAndFixSvg, fixVietnameseText } from '../utils/vietnameseHelper';
 import { COMMON_SUBJECTS, COMMON_GRADES, COMMON_DURATIONS, COMMON_ACADEMIC_YEARS, DEFAULT_ACADEMIC_YEAR } from '../utils/examPresets';
 
@@ -132,6 +131,7 @@ export const SimilarExamGenerator: React.FC<SimilarExamGeneratorProps> = ({ onBa
   }, [pdfPreviewUrl]);
 
   const [isParsing, setIsParsing] = useState<boolean>(false);
+  const [parseStep, setParseStep] = useState<string>('');
   const [parseError, setParseError] = useState<string | null>(null);
   const [analysis, setAnalysis] = useState<OriginalExamAnalysis | null>(null);
 
@@ -173,12 +173,50 @@ export const SimilarExamGenerator: React.FC<SimilarExamGeneratorProps> = ({ onBa
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Resize embedded images into compact JPEG thumbnails for fast AI analysis without touching originals
+  const createCompactImageForParse = async (img: {
+    id: string;
+    mimeType: string;
+    base64Data: string;
+    dataUrl: string;
+  }): Promise<{ id: string; mimeType: string; base64Data: string }> => {
+    try {
+      if (img.mimeType.includes('svg') || img.base64Data.length < 40 * 1024) {
+        return { id: img.id, mimeType: img.mimeType, base64Data: img.base64Data };
+      }
+      const el = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const im = new Image();
+        im.onload = () => resolve(im);
+        im.onerror = reject;
+        im.src = img.dataUrl;
+      });
+      const maxDim = 768;
+      const scale = Math.min(1, maxDim / Math.max(el.naturalWidth || 1, el.naturalHeight || 1));
+      const w = Math.max(1, Math.round((el.naturalWidth || 1) * scale));
+      const h = Math.max(1, Math.round((el.naturalHeight || 1) * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return { id: img.id, mimeType: img.mimeType, base64Data: img.base64Data };
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(el, 0, 0, w, h);
+      const compactUrl = canvas.toDataURL('image/jpeg', 0.72);
+      const compactB64 = compactUrl.split(',')[1] || img.base64Data;
+      return { id: img.id, mimeType: 'image/jpeg', base64Data: compactB64 };
+    } catch {
+      return { id: img.id, mimeType: img.mimeType, base64Data: img.base64Data };
+    }
+  };
+
   // Handle file upload
   const handleFileUpload = async (uploadedFile: File) => {
     setFile(uploadedFile);
     setFileName(uploadedFile.name);
     setParseError(null);
     setIsParsing(true);
+    setParseStep('Đang đọc nhanh nội dung tệp đề gốc...');
     setPdfPreviewUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return null;
@@ -199,11 +237,24 @@ export const SimilarExamGenerator: React.FC<SimilarExamGeneratorProps> = ({ onBa
         const objUrl = URL.createObjectURL(uploadedFile);
         setPdfPreviewUrl(objUrl);
         setOrigPreviewTab('visual');
+        // Extract text layer directly in browser so AI doesn't waste time re-typing PDF text
+        try {
+          const { extractPdfTextInBrowser } = await import('../utils/pdfClientExtractor');
+          const parsedPdf = await extractPdfTextInBrowser(uploadedFile, undefined, 30000);
+          if (parsedPdf?.text && parsedPdf.text.trim().length >= 40) {
+            clientExtractedText = parsedPdf.text.trim();
+            setExamText(clientExtractedText);
+          }
+        } catch (pdfErr) {
+          console.warn('Trích xuất text PDF cục bộ bỏ qua (dùng OCR AI):', pdfErr);
+        }
       }
 
       // Extract rich HTML (keeping embedded images/tables) + text markers for .docx
       if (fileType === 'docx') {
         try {
+          const mammothMod = await import('mammoth');
+          const mammoth = (mammothMod as any).default || mammothMod;
           const arrayBuffer = await uploadedFile.arrayBuffer();
           const htmlRes = await mammoth.convertToHtml({ arrayBuffer });
           if (htmlRes?.value && htmlRes.value.trim().length > 0) {
@@ -259,6 +310,13 @@ export const SimilarExamGenerator: React.FC<SimilarExamGeneratorProps> = ({ onBa
         }
       }
 
+      const compactImages =
+        clientExtractedImages.length > 0
+          ? await Promise.all(clientExtractedImages.slice(0, 8).map((img) => createCompactImageForParse(img)))
+          : [];
+
+      setParseStep('AI đang phân tích nhanh cấu trúc câu hỏi & hình ảnh...');
+
       const apiRes = await safeApiCall('/api/parse-exam-file', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -267,11 +325,7 @@ export const SimilarExamGenerator: React.FC<SimilarExamGeneratorProps> = ({ onBa
           fileType,
           fileText: clientExtractedText || undefined,
           base64Data: base64Data || undefined,
-          extractedImages: clientExtractedImages.slice(0, 12).map((img) => ({
-            id: img.id,
-            mimeType: img.mimeType,
-            base64Data: img.base64Data,
-          })),
+          extractedImages: compactImages,
         }),
       });
 
@@ -358,6 +412,7 @@ export const SimilarExamGenerator: React.FC<SimilarExamGeneratorProps> = ({ onBa
       }
     } finally {
       setIsParsing(false);
+      setParseStep('');
     }
   };
 
@@ -806,7 +861,7 @@ export const SimilarExamGenerator: React.FC<SimilarExamGeneratorProps> = ({ onBa
         {isParsing && (
           <div className="mt-4 p-4 bg-blue-50 border border-blue-200 rounded-xl flex items-center gap-3 text-xs text-blue-900">
             <RefreshCw className="w-4 h-4 animate-spin text-blue-700 shrink-0" />
-            <span>AI đang đọc và phân tích cấu trúc đề thi gốc từ tệp tin của thầy/cô...</span>
+            <span>{parseStep || 'AI đang đọc và phân tích nhanh cấu trúc đề thi gốc...'}</span>
           </div>
         )}
 
