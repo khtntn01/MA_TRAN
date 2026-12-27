@@ -41,6 +41,7 @@ interface EditDiagramModalProps {
   initialCaption?: string;
   questionText?: string;
   subject?: string;
+  grade?: string;
 }
 
 type DiagramCategory = 'math_oxy' | 'physics_motion' | 'circuit' | 'lens' | 'geometry';
@@ -286,6 +287,7 @@ export const EditDiagramModal: React.FC<EditDiagramModalProps> = ({
   initialCaption,
   questionText = '',
   subject = '',
+  grade = '',
 }) => {
   const [activeTab, setActiveTab] = useState<'tools' | 'ai' | 'web_search' | 'code'>('tools');
   const [svgContent, setSvgContent] = useState<string>('');
@@ -681,7 +683,9 @@ export const EditDiagramModal: React.FC<EditDiagramModalProps> = ({
           userPrompt: finalPrompt,
           questionText,
           subject,
+          grade,
           currentSvg: svgContent,
+          currentCaption: caption,
         }),
       });
 
@@ -696,7 +700,7 @@ export const EditDiagramModal: React.FC<EditDiagramModalProps> = ({
 
       setImageUrl('');
       setAiStatusNote('Đã vẽ sơ đồ vector SVG chính xác từ AI.');
-      setSvgContent(result.imageSvg);
+      setSvgContent(sanitizeAndFixSvg(result.imageSvg) || result.imageSvg);
       if (result.imageDescription) {
         setCaption(result.imageDescription);
       }
@@ -727,6 +731,9 @@ export const EditDiagramModal: React.FC<EditDiagramModalProps> = ({
           prompt: finalPrompt,
           questionText,
           subject,
+          grade,
+          currentCaption: caption,
+          preferFast: true,
         }),
       });
 
@@ -1482,7 +1489,7 @@ export const EditDiagramModal: React.FC<EditDiagramModalProps> = ({
                     <span>Yêu cầu AI vẽ lại hình đúng theo ý muốn của thầy/cô:</span>
                   </div>
                   <p className="text-[11px] text-purple-800 leading-relaxed">
-                    AI sẽ phân tích ngữ cảnh <strong>Câu {questionNumber}</strong> và tạo lại hình ảnh SVG chuẩn xác từng điểm toạ độ và linh kiện.
+                    AI đối chiếu trực tiếp dữ kiện <strong>Câu {questionNumber}</strong>. Mẹo: với <strong>Toán, đồ thị, hình học, mạch điện, quang học</strong> hãy dùng nút <strong>AI Vẽ Sơ Đồ SVG</strong> để nhanh hơn và chính xác tuyệt đối từng con số & tọa độ; dùng <strong>Tạo Ảnh Google AI</strong> (chế độ tốc độ cao 1K) cho ảnh minh họa sinh học, địa lí, lịch sử, vật thực tế.
                   </p>
 
                   <textarea

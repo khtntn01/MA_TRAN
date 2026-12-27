@@ -265,15 +265,70 @@ export function collectDiagramRepairTargets(
 
 export const GOOGLE_IMAGE_MODELS = [
   'gemini-nano-banana-3',
-  'gemini-3-pro-image',
+  'gemini-nano-banana-2.1',
   'gemini-3.1-flash-image',
+  'gemini-3-pro-image',
   'gemini-2.5-flash-image',
   'gemini-3.1-flash-lite-image',
 ];
 
+const FAST_GOOGLE_IMAGE_MODELS = [
+  'gemini-nano-banana-2.1',
+  'gemini-nano-banana-3',
+  'gemini-3.1-flash-image',
+  'gemini-2.5-flash-image',
+  'gemini-3-pro-image',
+  'gemini-3.1-flash-lite-image',
+];
+
+const unavailableImageModelUntil = new Map<string, number>();
+
+export const REGENERATE_DIAGRAM_SYSTEM_PROMPT = `Bạn là chuyên gia đồ họa sư phạm kỹ thuật số và toán/khoa học GDPT 2018. Nhiệm vụ của bạn là tạo mã nguồn SVG đơn lẻ chuẩn mực, CHÍNH XÁC 100% theo đề bài và yêu cầu cụ thể của giáo viên.
+
+QUY TẮC BẮT BUỘC:
+1. Trả về JSON gồm:
+   - "imageSvg": chuỗi mã <svg ...>...</svg> hoàn chỉnh, độc lập.
+   - "imageDescription": chú thích ngắn gọn tiếng Việt có dấu, khớp đúng số liệu trong hình.
+2. Chuẩn XML SVG tương thích xuất Word (.docx):
+   - Thẻ gốc: <svg width="440" height="270" viewBox="0 0 440 270" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">...</svg>.
+   - Nền trắng tinh (#ffffff). Dùng thuộc tính trực tiếp (stroke, stroke-width, fill, text-anchor...), KHÔNG dùng <style> class CSS, KHÔNG nhúng <img> hay liên kết ngoài.
+   - Font chữ giáo khoa: font-family="Times New Roman, serif" (KHÔNG lồng nháy đơn bên trong nháy kép).
+   - TUYỆT ĐỐI KHÔNG dùng thực thể HTML (&deg;, &times;, &nbsp;, &Delta;...); viết trực tiếp Unicode (° × − ± ≤ ≥ Δ Ω → ₂ ²).
+3. QUY TẮC TỌA ĐỘ & ĐỘ CHÍNH XÁC TUYỆT ĐỐI:
+   - TUYỆT ĐỐI KHÔNG dùng transform="scale(1,-1)" hay scaleY(-1). Trên SVG, y nhỏ ở trên (giá trị lớn), y lớn ở dưới (giá trị nhỏ).
+   - Với đồ thị Oxy / s-t / v-t: chọn gốc (x0, y0) rõ ràng (vd: x0=65, y0=225), độ dài trục plotW=330, plotH=180. Tính chính xác từng điểm theo công thức: x_svg = x0 + (x / xMax) * plotW, y_svg = y0 - (y / yMax) * plotH. Mọi đoạn thẳng, độ dốc, chấm mốc, vạch chia, số trên trục và đường gióng nét đứt (stroke-dasharray="4,4") phải khớp đúng 100% các số liệu trong đề bài & yêu cầu giáo viên!
+   - Với hình học: đúng quan hệ song song/vuông góc/tỉ lệ cạnh/số đo góc, nét liền cho cạnh nhìn thấy, nét đứt cho cạnh khuất, đầy đủ nhãn đỉnh (A, B, C, O, H...).
+   - Với mạch điện: đúng cách mắc (nối tiếp / song song), kí hiệu chuẩn GDPT (nguồn điện 2 vạch dài/ngắn, R hình chữ nhật, A/V hình tròn, khóa K), ghi đúng trị số U, I, R.
+   - Với quang học: trục chính, quang tâm O, tiêu điểm F/F' đối xứng, vật AB và ảnh A'B' (thật ngược chiều / ảo cùng chiều đúng vật lí), tia sáng có mũi tên chỉ chiều truyền.
+   - Với biểu diễn lực / bản vẽ hình chiếu: đúng phương, chiều, độ lớn tỉ xích, tên đại lượng & đơn vị; hình chiếu đúng vị trí (đứng trên, bằng dưới, cạnh bên phải).
+4. TRƯỚC KHI XUẤT SVG: Tự đối chiếu mọi con số, đơn vị, tên điểm, hướng mũi tên và nhãn trục với đề bài & yêu cầu chỉnh sửa; tuyệt đối không bịa thêm dữ liệu hoặc vẽ hình của môn khác.`;
+
+export function buildRegenerateDiagramUserPrompt(opts: {
+  userPrompt: string;
+  questionText?: string;
+  subject?: string;
+  grade?: string;
+  currentSvg?: string;
+  currentCaption?: string;
+}): string {
+  const rawSvg = String(opts.currentSvg || '').trim();
+  // Chỉ đính kèm SVG hiện tại khi trọn vẹn XML (tránh cắt cụt giữa thẻ làm AI vẽ sai)
+  const safeCurrentSvg = rawSvg && rawSvg.includes('</svg>') && rawSvg.length <= 4500 ? rawSvg : '';
+  return [
+    `Môn học: ${opts.subject || 'Khoa học tự nhiên'}${opts.grade ? ` - Lớp ${opts.grade}` : ''}`,
+    opts.questionText ? `Nội dung câu hỏi (PHẢI bám sát 100% số liệu & dữ kiện):\n"${String(opts.questionText).slice(0, 1800)}"` : '',
+    opts.currentCaption ? `Chú thích hiện tại: "${opts.currentCaption}"` : '',
+    `Yêu cầu chỉnh sửa/tạo hình cụ thể của giáo viên (ƯU TIÊN CAO NHẤT):\n"${String(opts.userPrompt || '').trim()}"`,
+    safeCurrentSvg ? `Mã SVG hiện tại tham khảo (sửa trực tiếp những điểm sai theo yêu cầu):\n${safeCurrentSvg}` : '',
+    'Hãy tính toán cẩn thận tọa độ các điểm và xuất JSON chứa imageSvg hoàn chỉnh, sắc nét, đúng 100% dữ kiện.',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
 /**
- * Tạo ảnh minh họa giáo dục bằng các model tạo ảnh mạnh nhất của Google Gemini Image / Imagen.
- * Tự động thử lần lượt qua các model miễn phí/mới nhất; trả về dataUrl nếu thành công hoặc { ok: false, error }.
+ * Tạo ảnh minh họa giáo dục bằng các model tạo ảnh mạnh nhất & nhanh nhất của Google Gemini Image (Nano Banana).
+ * Có giới hạn thời gian (AbortController), bộ nhớ đệm bỏ qua tạm model lỗi/quota và tối ưu kích thước 1K để phản hồi nhanh.
  */
 export async function generateGoogleEducationalImage(
   ai: any,
@@ -282,6 +337,10 @@ export async function generateGoogleEducationalImage(
     questionText?: string;
     subject?: string;
     grade?: string;
+    currentCaption?: string;
+    preferFast?: boolean;
+    timeoutMs?: number;
+    overallBudgetMs?: number;
   }
 ): Promise<{ ok: boolean; dataUrl?: string; modelUsed?: string; error?: string }> {
   if (!ai?.models?.generateContent) {
@@ -290,39 +349,87 @@ export async function generateGoogleEducationalImage(
 
   const subjectCtx = opts.subject ? `Subject: ${opts.subject}. ` : '';
   const gradeCtx = opts.grade ? `Grade level: ${opts.grade}. ` : '';
-  const qSnippet = opts.questionText ? `Context: ${String(opts.questionText).slice(0, 350)}. ` : '';
+  const captionCtx = opts.currentCaption ? `Caption target: ${String(opts.currentCaption).slice(0, 200)}. ` : '';
+  const qSnippet = opts.questionText ? `Exam question context (MUST match 100%): ${String(opts.questionText).slice(0, 1500)}. ` : '';
   const fullPrompt = [
     'Clean, high-contrast educational textbook diagram / scientific illustration on a pure solid white (#FFFFFF) background suitable for printing on a Vietnamese school exam paper.',
-    'Crisp vector-like outlines, realistic accurate proportions, no messy watermarks, no random gibberish text.',
-    subjectCtx + gradeCtx + qSnippet,
-    `Illustration requirement: ${String(opts.prompt || opts.questionText || '').trim()}`,
+    'STRICT DATA ACCURACY: Every numerical value, unit, coordinate, label, arrow direction, anatomical/device part, and visual relationship MUST match the exam question and requirement 100%. Do NOT invent extra numbers, do NOT include unrelated subjects, and do NOT add random gibberish text or watermarks.',
+    'Crisp vector-like outlines, balanced proportions, minimal clear labels matching the prompt.',
+    subjectCtx + gradeCtx + captionCtx,
+    qSnippet,
+    `Specific illustration requirement: ${String(opts.prompt || opts.questionText || '').trim()}`,
   ]
     .filter(Boolean)
     .join('\n');
 
+  const ordered = opts.preferFast ? FAST_GOOGLE_IMAGE_MODELS : GOOGLE_IMAGE_MODELS;
+  const now = Date.now();
+  const activeModels = ordered.filter((m) => (unavailableImageModelUntil.get(m) || 0) <= now);
+  const modelsToTry = activeModels.length > 0 ? activeModels : ordered.slice(0, 2);
+  const perModelTimeout = opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : 16000;
+  const budgetMs = opts.overallBudgetMs && opts.overallBudgetMs > 0 ? opts.overallBudgetMs : 32000;
+  const deadline = Date.now() + budgetMs;
+
   let lastErr = '';
-  for (const model of GOOGLE_IMAGE_MODELS) {
-    try {
-      const resp = await ai.models.generateContent({
-        model,
-        contents: fullPrompt,
-        config: {
+  for (const model of modelsToTry) {
+    const remaining = deadline - Date.now();
+    if (remaining < 2500) break;
+    const callTimeout = Math.min(perModelTimeout, remaining);
+    let includeImageConfig = !model.includes('2.5-flash-image');
+
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), callTimeout) : null;
+      try {
+        const config: any = {
           responseModalities: ['IMAGE'],
-        },
-      });
-      const parts = resp?.candidates?.[0]?.content?.parts || [];
-      const imgPart = parts.find((p: any) => p?.inlineData?.data);
-      if (imgPart?.inlineData?.data) {
-        const mime = imgPart.inlineData.mimeType || 'image/png';
-        return {
-          ok: true,
-          dataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
-          modelUsed: model,
         };
+        if (includeImageConfig) {
+          config.imageConfig = { imageSize: '1K' };
+        }
+        if (controller) {
+          config.abortSignal = controller.signal;
+        }
+        const resp = await ai.models.generateContent({
+          model,
+          contents: fullPrompt,
+          config,
+        });
+        const parts = resp?.candidates?.[0]?.content?.parts || [];
+        const imgPart = parts.find((p: any) => p?.inlineData?.data);
+        if (imgPart?.inlineData?.data) {
+          const mime = imgPart.inlineData.mimeType || 'image/png';
+          return {
+            ok: true,
+            dataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
+            modelUsed: model,
+          };
+        }
+        break;
+      } catch (err: any) {
+        lastErr = String(err?.message || err);
+        const lower = lastErr.toLowerCase();
+        if (
+          includeImageConfig &&
+          attempt < 2 &&
+          (lower.includes('imageconfig') || lower.includes('imagesize') || lower.includes('image_config'))
+        ) {
+          includeImageConfig = false;
+          continue;
+        }
+        if (err?.name === 'AbortError' || lower.includes('aborted') || lower.includes('timeout')) {
+          unavailableImageModelUntil.set(model, Date.now() + 60 * 1000);
+        } else if (lower.includes('404') || lower.includes('not_found') || lower.includes('is not found')) {
+          unavailableImageModelUntil.set(model, Date.now() + 30 * 60 * 1000);
+        } else if (lower.includes('403') || lower.includes('permission_denied')) {
+          unavailableImageModelUntil.set(model, Date.now() + 15 * 60 * 1000);
+        } else if (lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('quota')) {
+          unavailableImageModelUntil.set(model, Date.now() + 60 * 1000);
+        }
+        break;
+      } finally {
+        if (timer) clearTimeout(timer);
       }
-    } catch (err: any) {
-      lastErr = String(err?.message || err);
-      // Thử tiếp model Google Image dự phòng kế tiếp
     }
   }
 
@@ -359,8 +466,8 @@ QUY TẮC BẮT BUỘC (TUYỆT ĐỐI TUÂN THỦ):
      + KHÔNG dùng thực thể HTML (&deg;, &times;, &nbsp;, &alpha;, &Delta;...); hãy viết trực tiếp kí tự Unicode (° × − ± ≤ ≥ Δ Ω → ₂ ²).
      + Viết thuộc tính trực tiếp font-family="Times New Roman, serif" (KHÔNG lồng nháy đơn bên trong nháy kép).
    - BẮT BUỘC CÓ ĐẦY ĐỦ DỮ LIỆU CHỮ & SỐ BẰNG THẺ <text> KHỚP 100% ĐỀ BÀI:
-     + Đồ thị s-t / v-t / Oxy: PHẢI vẽ đủ mũi tên trục tọa độ, tên trục kèm đơn vị (vd: "t (h)", "s (km)"), gốc "O" hoặc "0", các vạch chia và GIÁ TRỊ SỐ cụ thể khớp đề bài, đường gióng nét đứt vuông góc tới trục, chấm tròn tại các điểm mốc! TUYỆT ĐỐI KHÔNG vẽ trục và đường gấp khúc trơ trọi không có số liệu!
-     + Hình học / Quang học / Điện học / Lực / Hóa học: TẤT CẢ tên đỉnh (A, B, C, M, N, P, S...), số đo góc (°), tiêu cự f & vị trí ảnh A'B' (thật/ảo đúng vật lí), kí hiệu R1/R2/U/A/V, vectơ lực và tỉ xích, nguyên tố (Z, p, n, e) PHẢI ĐÚNG 100% VỚI CÂU HỎI VÀ LỜI GIẢI.
+     + Đồ thị s-t / v-t / Oxy: PHẢI chọn gốc (x0, y0) và tính chính xác từng tọa độ theo công thức x_svg = x0 + (x / xMax) * plotW, y_svg = y0 - (y / yMax) * plotH; vẽ đủ mũi tên trục tọa độ, tên trục kèm đơn vị (vd: "t (h)", "s (km)"), gốc "O" hoặc "0", các vạch chia và GIÁ TRỊ SỐ cụ thể khớp đề bài, đường gióng nét đứt vuông góc tới trục, chấm tròn tại các điểm mốc! TUYỆT ĐỐI KHÔNG vẽ trục và đường gấp khúc trơ trọi không có số liệu!
+     + Hình học / Quang học / Điện học / Lực / Hóa học: TẤT CẢ tên đỉnh (A, B, C, M, N, P, S...), số đo góc (°), tiêu cự f & vị trí ảnh A'B' (thật/ảo đúng vật lí), kí hiệu R1/R2/U/A/V, vectơ lực và tỉ xích, nguyên tố (Z, p, n, e) PHẢI ĐÚNG 100% VỚI CÂU HỎI VÀ LỜI GIẢI. Tự đối chiếu lại toàn bộ số liệu trước khi xuất SVG.
    - TUYỆT ĐỐI KHÔNG dùng transform="scale(1, -1)" hay scaleY(-1). Trên trục tung SVG, y nhỏ nằm phía trên (giá trị lớn), y lớn nằm phía dưới (giá trị nhỏ).
 2. PHÂN BIỆT RÕ CÂU HỎI YÊU CẦU TỰ VẼ vs ĐÁP ÁN:
    - Nếu mục có loai = "Hình vẽ CÂU HỎI" mà đề bài yêu cầu học sinh tự vẽ từ dữ kiện chữ (vd: "Hãy vẽ đồ thị quãng đường - thời gian...", "Hãy vẽ các hình chiếu...", "Vẽ sơ đồ mạch điện...", "Dựng ảnh...") và KHÔNG cho hình sẵn để quan sát -> chọn mode: "none" (không làm lộ đáp án trên đề thi).

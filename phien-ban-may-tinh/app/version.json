@@ -1,7 +1,8 @@
 {
-  "version": "1.2.11",
+  "version": "1.2.12",
   "releaseDate": "2026-12-27",
   "notes": [
+    "Nâng độ chính xác hình vẽ AI bám sát 100% số liệu & dữ kiện đề bài (quy tắc tính tọa độ SVG trực tiếp, không cắt cụt SVG tham chiếu, gửi đầy đủ ngữ cảnh câu hỏi tới 1.500–1.800 ký tự, đồng bộ prompt chuẩn cho cả server và web tĩnh) và tăng tốc tạo lại ảnh (bổ sung gemini-nano-banana-2.1 tốc độ Flash, xuất nhanh 1K, giới hạn thời gian & bỏ qua tạm model lỗi/quota).",
     "Tăng tốc đột phá bước AI phân tích đề gốc ở Menu 2 (Tạo Đề Tương Tự): bỏ yêu cầu AI chép lại toàn bộ đề khi đã đọc sẵn văn bản từ .docx/.pdf, bật chế độ Thinking tối thiểu (fastMode), thu gọn ảnh xem trước gửi phân tích, trích xuất sẵn text PDF trên trình duyệt và thêm giới hạn thời gian chuyển model dự phòng tự động.",
     "Tăng tốc khởi động phần mềm nhanh gấp nhiều lần (nạp mô-đun nặng theo nhu cầu, tách gói giao diện nhẹ, giữ bộ nhớ đệm trình duyệt và kết nối tức thì khi server sẵn sàng).",
     "Nâng cấp AI ưu tiên model mới nhất, mạnh nhất và nhanh nhất của Google (Gemini Helium, Gemini 4 Neon, Gemini 4 Carbon) với chế độ phản hồi tốc độ cao.",

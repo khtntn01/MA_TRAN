@@ -102,6 +102,8 @@ import {
   repairExamDiagramsUsingCaller,
   searchWikimediaCommonsImages,
   generateGoogleEducationalImage,
+  REGENERATE_DIAGRAM_SYSTEM_PROMPT,
+  buildRegenerateDiagramUserPrompt,
 } from './src/utils/diagramRepairAndWebImage';
 import { compareVersions } from './src/version';
 import {
@@ -2814,36 +2816,20 @@ Hãy biên soạn đề kiểm tra MÃ ĐỀ: ${code} kèm đáp án chi tiết 
 // AI Endpoint to regenerate / custom-edit SVG diagrams according to specific teacher prompts
 app.post('/api/regenerate-diagram', async (req, res) => {
   try {
-    const { userPrompt, questionText = '', subject = '', currentSvg = '' } = req.body;
+    const { userPrompt, questionText = '', subject = '', grade = '', currentSvg = '', currentCaption = '' } = req.body;
     if (!userPrompt || typeof userPrompt !== 'string' || userPrompt.trim().length === 0) {
       return res.status(400).json({ error: 'Vui lòng nhập yêu cầu chỉnh sửa hình vẽ' });
     }
 
     const ai = await getGenAI(getApiKeyFromReq(req));
-
-    const systemInstruction = `Bạn là chuyên gia đồ họa sư phạm kỹ thuật số và toán/khoa học GDPT 2018. Nhiệm vụ của bạn là tạo mã nguồn SVG đơn lẻ chuẩn mực cho đề kiểm tra theo yêu cầu cụ thể của giáo viên.
-QUY TẮC BẮT BUỘC CHO MÃ SVG:
-1. Trả về định dạng JSON gồm:
-   - "imageSvg": chuỗi chứa mã thẻ <svg ...>...</svg> hoàn chỉnh, độc lập.
-   - "imageDescription": chú thích ngắn gọn súc tích bằng tiếng Việt có dấu.
-2. Cấu trúc SVG:
-   - Thẻ <svg> phải có thuộc tính rõ ràng: width="420" height="250" viewBox="0 0 420 250" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff".
-   - Tất cả màu sắc nền là #ffffff (trắng tinh).
-   - Font chữ chuẩn mực giáo khoa: font-family="Times New Roman, Tinos, serif" (KHÔNG lồng nháy đơn bên trong nháy kép; KHÔNG dùng thực thể HTML &deg;/&times;/&nbsp; mà viết thẳng Unicode ° × − ≤ ≥ Ω Δ).
-   - Dùng thuộc tính trực tiếp (presentation attributes: stroke, stroke-width, fill, text-anchor...) trên từng thẻ, KHÔNG dùng thẻ <style> chứa class CSS để tương thích hoàn hảo khi xuất file Word.
-3. Độ chính xác toán học & khoa học:
-   - Với đồ thị toạ độ: Các điểm toạ độ và đường đồ thị PHẢI đi qua CHÍNH XÁC giao điểm yêu cầu (ví dụ: điểm (2, 4), (4, 8)...). Các đường gióng nét đứt (stroke-dasharray="4,4") phải nối chính xác từ trục tới điểm đó.
-   - Với sơ đồ mạch điện: Ký hiệu chuẩn GDPT (nguồn điện 2 vạch dài ngắn, điện trở hình chữ nhật, ampe kế hình tròn có chữ A, khoá K).
-   - Với quang học: Thấu kính, trục chính, quang tâm O, tiêu điểm F và F' đối xứng, tia sáng có mũi tên chỉ chiều truyền, ảnh A'B'.
-   - Với hình học không gian: Nét liền cho cạnh nhìn thấy, nét đứt cho cạnh khuất, ký hiệu góc vuông chuẩn.
-4. Tuyệt đối không chứa thẻ nhúng ngoài (như <img> hay href ngoài). Đảm bảo hợp lệ cú pháp XML.`;
-
-    const prompt = `Yêu cầu chỉnh sửa hình vẽ của giáo viên: "${userPrompt}"
-Ngữ cảnh câu hỏi: "${questionText}"
-Môn học: "${subject}"
-${currentSvg ? `Mã SVG hiện tại tham khảo:\n${currentSvg.substring(0, 1000)}` : ''}
-
-Hãy tạo lại mã SVG đẹp, chuẩn xác, đầy đủ chi tiết đúng theo yêu cầu của giáo viên.`;
+    const prompt = buildRegenerateDiagramUserPrompt({
+      userPrompt,
+      questionText,
+      subject,
+      grade,
+      currentSvg,
+      currentCaption,
+    });
 
     const schema = {
       type: Type.OBJECT,
@@ -2861,11 +2847,12 @@ Hãy tạo lại mã SVG đẹp, chuẩn xác, đầy đủ chi tiết đúng th
     };
 
     const response = await callGeminiWithFallback(ai, {
-      systemInstruction,
+      systemInstruction: REGENERATE_DIAGRAM_SYSTEM_PROMPT,
       contents: prompt,
       responseMimeType: 'application/json',
       responseSchema: schema,
       preferredModel: 'gemini-helium',
+      timeoutMs: 22000,
     });
 
     const parsed = safeParseAiJson(response.text, {});
@@ -3992,7 +3979,7 @@ app.post('/api/search-educational-images', async (req, res) => {
 // Generate accurate educational raster image using Google's Gemini Image / Imagen models with Wikimedia Commons fallback
 app.post('/api/generate-question-image', async (req, res) => {
   try {
-    const { prompt = '', questionText = '', subject = '', grade = '' } = req.body || {};
+    const { prompt = '', questionText = '', subject = '', grade = '', currentCaption = '', preferFast = true } = req.body || {};
     const targetPrompt = String(prompt || questionText || '').trim();
     if (!targetPrompt) {
       return res.status(400).json({ error: 'Vui lòng nhập mô tả hình ảnh hoặc nội dung câu hỏi.' });
@@ -4004,6 +3991,10 @@ app.post('/api/generate-question-image', async (req, res) => {
       questionText,
       subject,
       grade,
+      currentCaption,
+      preferFast: Boolean(preferFast),
+      timeoutMs: 16000,
+      overallBudgetMs: 32000,
     });
 
     if (genRes.ok && genRes.dataUrl) {
@@ -4024,6 +4015,7 @@ app.post('/api/generate-question-image', async (req, res) => {
         contents: `Môn: ${subject}\nMô tả: ${targetPrompt}\nCâu hỏi: ${String(questionText || '').slice(0, 400)}`,
         preferredModel: 'gemini-helium',
         fastMode: true,
+        timeoutMs: 8000,
       });
       if (qResp?.text && qResp.text.trim().length > 2) {
         englishQuery = qResp.text.trim().replace(/^["']|["']$/g, '');

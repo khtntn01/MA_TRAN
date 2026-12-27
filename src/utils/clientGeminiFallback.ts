@@ -85,6 +85,8 @@ import {
   repairExamDiagramsUsingCaller,
   searchWikimediaCommonsImages,
   generateGoogleEducationalImage,
+  REGENERATE_DIAGRAM_SYSTEM_PROMPT,
+  buildRegenerateDiagramUserPrompt,
 } from './diagramRepairAndWebImage';
 
 export function safeParseJsonText(rawText: string, fallback: any = {}): any {
@@ -474,10 +476,17 @@ ${buildStrictCurriculumLockInstruction(subject || 'Khoa học tự nhiên', grad
 
     // 3. Regenerate Diagram
     if (endpoint.includes('/api/regenerate-diagram')) {
-      const { userPrompt, questionText = '', subject = '', currentSvg = '' } = body || {};
+      const { userPrompt, questionText = '', subject = '', grade = '', currentSvg = '', currentCaption = '' } = body || {};
       const response = await callClientGeminiWithFallback(ai, {
-        systemInstruction: `Bạn là chuyên gia đồ họa sư phạm kỹ thuật số GDPT 2018. Hãy tạo mã nguồn SVG chuẩn xác (<svg width="420" height="250" viewBox="0 0 420 250" xmlns="http://www.w3.org/2000/svg" style="background:#ffffff">...</svg>) theo yêu cầu của giáo viên.`,
-        contents: `Yêu cầu chỉnh sửa hình vẽ: "${userPrompt}"\nNgữ cảnh câu hỏi: "${questionText}"\nMôn học: "${subject}"\n${currentSvg ? `SVG tham khảo:\n${currentSvg.substring(0, 800)}` : ''}`,
+        systemInstruction: REGENERATE_DIAGRAM_SYSTEM_PROMPT,
+        contents: buildRegenerateDiagramUserPrompt({
+          userPrompt,
+          questionText,
+          subject,
+          grade,
+          currentSvg,
+          currentCaption,
+        }),
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -487,6 +496,8 @@ ${buildStrictCurriculumLockInstruction(subject || 'Khoa học tự nhiên', grad
           },
           required: ['imageSvg', 'imageDescription'],
         },
+        preferredModel: 'gemini-helium',
+        timeoutMs: 22000,
       });
       const parsed = safeParseJsonText(response.text || '{}', {});
       return {
@@ -1815,7 +1826,7 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
 
     // 15. Generate educational raster image using Google AI Image with Wikimedia Commons fallback
     if (endpoint.includes('/api/generate-question-image')) {
-      const { prompt = '', questionText = '', subject = '', grade = '' } = body || {};
+      const { prompt = '', questionText = '', subject = '', grade = '', currentCaption = '', preferFast = true } = body || {};
       const targetPrompt = String(prompt || questionText || '').trim();
       if (!targetPrompt) {
         return { ok: false, status: 400, error: 'Vui lòng nhập mô tả hình ảnh hoặc nội dung câu hỏi.' };
@@ -1826,6 +1837,10 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
         questionText,
         subject,
         grade,
+        currentCaption,
+        preferFast: Boolean(preferFast),
+        timeoutMs: 16000,
+        overallBudgetMs: 32000,
       });
 
       if (genRes.ok && genRes.dataUrl) {
@@ -1848,6 +1863,8 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
             'Convert the Vietnamese school exam prompt or question into concise English scientific keywords (3-6 words) for Wikimedia Commons image search. Return ONLY the English search query string.',
           contents: `Môn: ${subject}\nMô tả: ${targetPrompt}\nCâu hỏi: ${String(questionText || '').slice(0, 400)}`,
           preferredModel: 'gemini-helium',
+          fastMode: true,
+          timeoutMs: 8000,
         });
         if (qResp?.text && qResp.text.trim().length > 2) {
           englishQuery = qResp.text.trim().replace(/^["']|["']$/g, '');
