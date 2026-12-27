@@ -37,16 +37,17 @@ namespace PhanMemTaoMaTranDesktop
                 return;
             }
 
+            string browserPath = FindChromiumBrowser();
             string profileDir = ResolveWritableProfileDir(baseDir);
             try
             {
                 Directory.CreateDirectory(profileDir);
-                ClearStaleHttpCache(profileDir);
+                ClearStaleHttpCacheIfVersionChanged(profileDir, baseDir);
             }
             catch { }
 
             int port = GetFreeTcpPort(3895);
-            string cacheBuster = DateTime.UtcNow.Ticks.ToString();
+            string cacheBuster = ResolveAppCacheTag(baseDir);
             string baseUrl = "http://127.0.0.1:" + port + "/";
             string launchUrl = baseUrl + "?v=" + cacheBuster;
 
@@ -79,7 +80,6 @@ namespace PhanMemTaoMaTranDesktop
                 serverThread.Start();
             }
 
-            string browserPath = FindChromiumBrowser();
             if (!string.IsNullOrEmpty(browserPath))
             {
                 Process proc = null;
@@ -190,40 +190,83 @@ namespace PhanMemTaoMaTranDesktop
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 psi.WindowStyle = ProcessWindowStyle.Hidden;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
                 psi.EnvironmentVariables["PORT"] = port.ToString();
                 psi.EnvironmentVariables["NODE_ENV"] = "production";
                 psi.EnvironmentVariables["NODE_PATH"] = Path.Combine(workDir, "node_modules");
 
-                _nodeServerProc = Process.Start(psi);
-                if (_nodeServerProc == null) return false;
+                ManualResetEvent readySignal = new ManualResetEvent(false);
+                _nodeServerProc = new Process();
+                _nodeServerProc.StartInfo = psi;
+                _nodeServerProc.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e)
+                {
+                    if (!string.IsNullOrEmpty(e.Data) &&
+                        (e.Data.IndexOf("BHT_READY:", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         e.Data.IndexOf("Server listening", StringComparison.OrdinalIgnoreCase) >= 0))
+                    {
+                        try { readySignal.Set(); } catch { }
+                    }
+                };
+                _nodeServerProc.ErrorDataReceived += delegate { };
 
-                string healthUrl = "http://127.0.0.1:" + port + "/api/health";
-                for (int i = 0; i < 60; i++)
+                if (!_nodeServerProc.Start())
+                {
+                    _nodeServerProc = null;
+                    readySignal.Close();
+                    return false;
+                }
+                _nodeServerProc.BeginOutputReadLine();
+                _nodeServerProc.BeginErrorReadLine();
+
+                // Cho toi da 8 giay, kiem tra tin hieu BHT_READY (0ms do tre) hoac port mo nhanh moi 35ms
+                DateTime deadline = DateTime.UtcNow.AddSeconds(8);
+                while (DateTime.UtcNow < deadline)
                 {
                     if (_nodeServerProc.HasExited)
                     {
                         _nodeServerProc = null;
+                        readySignal.Close();
                         return false;
                     }
-                    try
+                    if (readySignal.WaitOne(35))
                     {
-                        HttpWebRequest req = (HttpWebRequest)WebRequest.Create(healthUrl);
-                        req.Timeout = 400;
-                        using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
-                        {
-                            if (resp.StatusCode == HttpStatusCode.OK)
-                            {
-                                return true;
-                            }
-                        }
+                        readySignal.Close();
+                        return true;
                     }
-                    catch { }
-                    Thread.Sleep(250);
+                    if (IsLocalPortOpen(port))
+                    {
+                        readySignal.Close();
+                        return true;
+                    }
                 }
+                readySignal.Close();
 
                 try { if (!_nodeServerProc.HasExited) _nodeServerProc.Kill(); } catch { }
                 _nodeServerProc = null;
                 return false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool IsLocalPortOpen(int port)
+        {
+            try
+            {
+                using (TcpClient client = new TcpClient())
+                {
+                    IAsyncResult ar = client.BeginConnect(IPAddress.Loopback, port, null, null);
+                    bool ok = ar.AsyncWaitHandle.WaitOne(20);
+                    if (ok && client.Connected)
+                    {
+                        client.EndConnect(ar);
+                        return true;
+                    }
+                    return false;
+                }
             }
             catch
             {
@@ -269,10 +312,46 @@ namespace PhanMemTaoMaTranDesktop
             return null;
         }
 
-        private static void ClearStaleHttpCache(string profileDir)
+        private static string ResolveAppCacheTag(string baseDir)
         {
-            // Chi xoa HTTP cache & Code Cache de cap nhat giao dien/JS moi ngay lap tuc;
-            // KHONG xoa Local Storage / IndexedDB de giu nguyen bai lam & API key cua giao vien.
+            try
+            {
+                string verPath = Path.Combine(baseDir, "app", "version.json");
+                string htmlPath = Path.Combine(baseDir, "app", "index.html");
+                string tag = "";
+                if (File.Exists(verPath))
+                {
+                    tag += File.GetLastWriteTimeUtc(verPath).Ticks.ToString();
+                }
+                if (File.Exists(htmlPath))
+                {
+                    tag += "_" + File.GetLastWriteTimeUtc(htmlPath).Ticks.ToString();
+                }
+                if (!string.IsNullOrEmpty(tag)) return tag;
+            }
+            catch { }
+            return "1";
+        }
+
+        private static void ClearStaleHttpCacheIfVersionChanged(string profileDir, string baseDir)
+        {
+            // Chi xoa cache khi phien ban / index.html thay doi sau khi cap nhat;
+            // giu nguyen Code Cache giup trinh duyet khoi dong va bien dich JS nhanh hon nhieu lan.
+            string markerPath = Path.Combine(profileDir, ".bht_cache_tag");
+            string currentTag = ResolveAppCacheTag(baseDir);
+            try
+            {
+                if (File.Exists(markerPath))
+                {
+                    string prevTag = File.ReadAllText(markerPath, Encoding.UTF8).Trim();
+                    if (string.Equals(prevTag, currentTag, StringComparison.Ordinal))
+                    {
+                        return;
+                    }
+                }
+            }
+            catch { }
+
             string[] dirsToClear = new string[]
             {
                 Path.Combine(profileDir, "Default", "Cache"),
@@ -286,6 +365,12 @@ namespace PhanMemTaoMaTranDesktop
                 }
                 catch { }
             }
+
+            try
+            {
+                File.WriteAllText(markerPath, currentTag, Encoding.UTF8);
+            }
+            catch { }
         }
 
         private static void RunTrayHost(string url)

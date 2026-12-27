@@ -1,4 +1,14 @@
-import { Type } from '@google/genai';
+import type { Type as GeminiSchemaType } from '@google/genai';
+
+const Type = {
+  TYPE_UNSPECIFIED: 'TYPE_UNSPECIFIED',
+  STRING: 'STRING',
+  NUMBER: 'NUMBER',
+  INTEGER: 'INTEGER',
+  BOOLEAN: 'BOOLEAN',
+  ARRAY: 'ARRAY',
+  OBJECT: 'OBJECT',
+} as unknown as typeof GeminiSchemaType;
 import {
   sanitizeAndFixSvg,
   isQuestionWithDiagram,

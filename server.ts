@@ -5,11 +5,48 @@ import dns from 'dns';
 import net from 'net';
 import os from 'os';
 import crypto from 'crypto';
-import { execFileSync } from 'child_process';
-import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
+import type {
+  GoogleGenAI,
+  Type as GeminiSchemaType,
+  ThinkingLevel as GeminiThinkingLevel,
+} from '@google/genai';
 import dotenv from 'dotenv';
-import mammoth from 'mammoth';
-import { PDFParse } from 'pdf-parse';
+
+const Type = {
+  TYPE_UNSPECIFIED: 'TYPE_UNSPECIFIED',
+  STRING: 'STRING',
+  NUMBER: 'NUMBER',
+  INTEGER: 'INTEGER',
+  BOOLEAN: 'BOOLEAN',
+  ARRAY: 'ARRAY',
+  OBJECT: 'OBJECT',
+} as unknown as typeof GeminiSchemaType;
+
+const ThinkingLevel = {
+  THINKING_LEVEL_UNSPECIFIED: 'THINKING_LEVEL_UNSPECIFIED',
+  MINIMAL: 'MINIMAL',
+  LOW: 'LOW',
+  MEDIUM: 'MEDIUM',
+  HIGH: 'HIGH',
+} as unknown as typeof GeminiThinkingLevel;
+
+let _mammothMod: any = null;
+async function getMammoth() {
+  if (!_mammothMod) {
+    const mod = await import('mammoth');
+    _mammothMod = (mod as any).default || mod;
+  }
+  return _mammothMod;
+}
+
+let _PDFParseCtor: any = null;
+async function getPdfParseCtor() {
+  if (!_PDFParseCtor) {
+    const mod = await import('pdf-parse');
+    _PDFParseCtor = (mod as any).PDFParse || (mod as any).default?.PDFParse || (mod as any).default;
+  }
+  return _PDFParseCtor;
+}
 import { sanitizeExamObject, isAnswerWithDiagram, generateSvgForQuestion } from './src/utils/vietnameseHelper';
 import {
   ensureTraditionalLearningObjectives,
@@ -228,7 +265,8 @@ function getApiKeyFromReq(req: express.Request): string | undefined {
 
 // Initialize Gemini client strictly using the user's API key (or host server GEMINI_API_KEY env var if configured by server owner)
 let aiClient: GoogleGenAI | null = null;
-function getGenAI(customApiKey?: string): GoogleGenAI {
+let _GoogleGenAICtor: any = null;
+async function getGenAI(customApiKey?: string): Promise<GoogleGenAI> {
   const envKey = (process.env.GEMINI_API_KEY || '').trim();
   const validEnvKey = envKey && envKey !== 'MY_GEMINI_API_KEY' ? envKey : '';
   const effectiveKey =
@@ -248,7 +286,12 @@ function getGenAI(customApiKey?: string): GoogleGenAI {
     return aiClient;
   }
 
-  const client = new GoogleGenAI({
+  if (!_GoogleGenAICtor) {
+    const mod = await import('@google/genai');
+    _GoogleGenAICtor = mod.GoogleGenAI;
+  }
+
+  const client = new _GoogleGenAICtor({
     apiKey: effectiveKey,
     httpOptions: {
       headers: {
@@ -270,6 +313,7 @@ interface GeminiCallOptions {
   responseMimeType?: string;
   responseSchema?: any;
   preferredModel?: string;
+  fastMode?: boolean;
 }
 
 function extractErrorMessage(err: any): string {
@@ -292,32 +336,48 @@ function extractErrorMessage(err: any): string {
   return raw;
 }
 
-function getModelThinkingConfig(model: string): any {
-  if (model === 'gemini-3.1-pro-preview' || model === 'gemini-3.8-flash') {
+function getModelThinkingConfig(model: string, fastMode = false): any {
+  if (
+    model === 'gemini-helium' ||
+    model === 'gemini-4-neon' ||
+    model === 'gemini-4-carbon' ||
+    model === 'gemini-4-hydrogen' ||
+    model === 'gemini-3.8-flash'
+  ) {
+    return { thinkingLevel: fastMode ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW };
+  }
+  if (model === 'gemini-3.1-pro-preview') {
     return { thinkingLevel: ThinkingLevel.LOW };
   }
   return undefined;
 }
 
 const STRONGEST_GEMINI_MODELS = [
-  'gemini-4-carbon',
+  'gemini-helium',
   'gemini-4-neon',
+  'gemini-4-carbon',
   'gemini-4-hydrogen',
   'gemini-3.8-flash',
   'gemini-3.1-pro-preview',
   'gemini-2.5-flash',
 ];
 
+const unavailableModelUntil = new Map<string, number>();
+
 async function callGeminiWithFallback(ai: GoogleGenAI, options: GeminiCallOptions) {
-  // Ưu tiên sử dụng các model mới nhất, mạnh nhất để phân tích và tạo kết quả chính xác
-  const preferred = options.preferredModel || 'gemini-4-carbon';
-  const modelsToTry = [preferred, ...STRONGEST_GEMINI_MODELS].filter(
+  // Ưu tiên sử dụng các model mới nhất, mạnh nhất & tốc độ cao nhất (Gemini Helium / Gemini 4 Neon / Gemini 4 Carbon)
+  const preferred = options.preferredModel || 'gemini-helium';
+  const orderedModels = [preferred, ...STRONGEST_GEMINI_MODELS].filter(
     (m, i, a) => Boolean(m) && a.indexOf(m) === i
   );
+  const now = Date.now();
+  const activeModels = orderedModels.filter((m) => (unavailableModelUntil.get(m) || 0) <= now);
+  const modelsToTry = activeModels.length > 0 ? activeModels : orderedModels;
 
   let lastError: any = null;
 
   for (const model of modelsToTry) {
+    let stripThinking = false;
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
         console.log(`[Gemini API] Requesting ${model} (attempt ${attempt})...`);
@@ -326,7 +386,7 @@ async function callGeminiWithFallback(ai: GoogleGenAI, options: GeminiCallOption
         if (options.responseMimeType) config.responseMimeType = options.responseMimeType;
         if (options.responseSchema) config.responseSchema = options.responseSchema;
 
-        const thinkingConfig = getModelThinkingConfig(model);
+        const thinkingConfig = stripThinking ? undefined : getModelThinkingConfig(model, Boolean(options.fastMode));
         if (thinkingConfig) {
           config.thinkingConfig = thinkingConfig;
         }
@@ -346,6 +406,22 @@ async function callGeminiWithFallback(ai: GoogleGenAI, options: GeminiCallOption
         const msg = String(err?.message || err);
         console.warn(`[Gemini API] ${model} attempt ${attempt} failed: ${msg.slice(0, 160)}`);
 
+        const lowerMsg = msg.toLowerCase();
+        if (
+          !stripThinking &&
+          attempt < 2 &&
+          (lowerMsg.includes('thinkingconfig') || lowerMsg.includes('thinking_level') || lowerMsg.includes('thinking level'))
+        ) {
+          stripThinking = true;
+          continue;
+        }
+
+        if (lowerMsg.includes('404') || lowerMsg.includes('not_found') || lowerMsg.includes('is not found')) {
+          unavailableModelUntil.set(model, Date.now() + 30 * 60 * 1000);
+        } else if (lowerMsg.includes('429') || lowerMsg.includes('resource_exhausted')) {
+          unavailableModelUntil.set(model, Date.now() + 60 * 1000);
+        }
+
         const isTransient =
           msg.includes('503') ||
           msg.includes('high demand') ||
@@ -353,7 +429,7 @@ async function callGeminiWithFallback(ai: GoogleGenAI, options: GeminiCallOption
           msg.includes('500');
 
         if (isTransient && attempt < 2) {
-          await new Promise((r) => setTimeout(r, 900));
+          await new Promise((r) => setTimeout(r, 600));
           continue;
         }
         break; // Switch immediately to next fallback model on 429/quota/404 or persistent error
@@ -925,9 +1001,10 @@ app.post('/api/verify-api-key', async (req, res) => {
     if (!customKey) {
       return res.status(400).json({ error: 'Vui lòng nhập mã API Key để kiểm tra.' });
     }
-    const ai = getGenAI(customKey);
+    const ai = await getGenAI(customKey);
     const response = await callGeminiWithFallback(ai, {
-      preferredModel: 'gemini-4-carbon',
+      preferredModel: 'gemini-helium',
+      fastMode: true,
       contents: 'Ping: trả về duy nhất chữ "PONG".',
     });
     return res.json({
@@ -962,7 +1039,7 @@ app.post('/api/generate-matrix', async (req, res) => {
       return res.status(400).json({ error: 'Môn học và Khối lớp là bắt buộc.' });
     }
 
-    const ai = getGenAI(getApiKeyFromReq(req));
+    const ai = await getGenAI(getApiKeyFromReq(req));
 
     const systemPrompt = `Bạn là chuyên gia khảo thí và đo lường giáo dục của Bộ Giáo dục và Đào tạo Việt Nam, nắm vững Công văn số 7991/BGDĐT-GDTrH ngày 17/12/2024 về thực hiện kiểm tra, đánh giá đối với cấp THCS, THPT theo Chương trình Giáo dục phổ thông 2018 (CT GDPT 2018).
 
@@ -1163,7 +1240,7 @@ app.post('/api/generate-gdpt-objectives', async (req, res) => {
       });
     }
 
-    const ai = getGenAI(getApiKeyFromReq(req));
+    const ai = await getGenAI(getApiKeyFromReq(req));
 
     const systemPrompt = `Bạn là chuyên gia thẩm định chương trình giáo dục phổ thông Việt Nam (Chương trình GDPT 2018 theo Thông tư 32/2018/TT-BGDĐT và Công văn 7991/BGDĐT-GDTrH của Bộ GD&ĐT).
 Nhiệm vụ của bạn là xây dựng Yêu cầu cần đạt (Bản đặc tả đề kiểm tra) CHÍNH XÁC cho đúng môn học, đúng khối lớp, đúng đơn vị kiến thức (bài học) và chủ đề được yêu cầu.
@@ -1243,7 +1320,7 @@ app.post('/api/parse-curriculum-file', async (req, res) => {
       return res.status(400).json({ error: 'Nội dung file rỗng' });
     }
 
-    const ai = getGenAI(getApiKeyFromReq(req));
+    const ai = await getGenAI(getApiKeyFromReq(req));
 
     const systemPrompt = `Bạn là trợ lí chuyên gia giáo dục của Bộ GD&ĐT Việt Nam theo Chương trình GDPT 2018 (CV 7991/BGDĐT-GDTrH).
 Nhiệm vụ: Trích xuất và cấu trúc hóa các Chủ đề, Bài học / Nội dung kiến thức và Yêu cầu cần đạt (YCCĐ) theo các mức độ nhận thức (Nhận biết, Thông hiểu, Vận dụng) từ tài liệu do giáo viên tải lên (${subject ? `Môn: ${subject}` : ''} ${grade ? `Lớp: ${grade}` : ''}).
@@ -1377,6 +1454,7 @@ async function extractTextbookBufferServer(
 
   if (fileType === 'docx' || lowerName.endsWith('.docx')) {
     try {
+      const mammoth = await getMammoth();
       const mammothRes = await mammoth.extractRawText({ buffer });
       extractedText = (mammothRes?.value || '').trim();
     } catch (mErr: any) {
@@ -1384,7 +1462,8 @@ async function extractTextbookBufferServer(
     }
   } else if (fileType === 'pdf' || lowerName.endsWith('.pdf')) {
     try {
-      const parser = new PDFParse({ data: buffer });
+      const PDFParseCtor = await getPdfParseCtor();
+      const parser = new PDFParseCtor({ data: buffer });
       const textRes = await parser.getText();
       await parser.destroy();
       extractedText = String(textRes?.text || (typeof textRes === 'string' ? textRes : '')).trim();
@@ -1399,9 +1478,10 @@ async function extractTextbookBufferServer(
     if (extractedText.length < 120 && buffer.length <= 18 * 1024 * 1024) {
       try {
         if (opts.apiKey || process.env.GEMINI_API_KEY) {
-          const ai = getGenAI(opts.apiKey || '');
+          const ai = await getGenAI(opts.apiKey || '');
           const ocrRes = await callGeminiWithFallback(ai, {
-            preferredModel: 'gemini-4-carbon',
+            preferredModel: 'gemini-helium',
+            fastMode: true,
             contents: [
               {
                 inlineData: {
@@ -1780,6 +1860,7 @@ app.post('/api/parse-exam-file', async (req, res) => {
 
       if (fileType === 'docx' || lowerName.endsWith('.docx')) {
         try {
+          const mammoth = await getMammoth();
           const htmlRes = await mammoth.convertToHtml({ buffer });
           if (htmlRes?.value && htmlRes.value.trim().length > 0) {
             const parsedHtml = extractImagesFromHtmlAndConvertMarkers(htmlRes.value);
@@ -1804,7 +1885,8 @@ app.post('/api/parse-exam-file', async (req, res) => {
         }
       } else if (fileType === 'pdf' || lowerName.endsWith('.pdf')) {
         try {
-          const parser = new PDFParse({ data: buffer });
+          const PDFParseCtor = await getPdfParseCtor();
+          const parser = new PDFParseCtor({ data: buffer });
           const textRes = await parser.getText();
           await parser.destroy();
           const extracted = textRes?.text || (typeof textRes === 'string' ? textRes : '');
@@ -1821,7 +1903,7 @@ app.post('/api/parse-exam-file', async (req, res) => {
       return res.status(400).json({ error: 'Không thể đọc được nội dung văn bản từ file tải lên. Vui lòng thử lại với file .docx, .pdf khác hoặc dán nội dung đề thi trực tiếp.' });
     }
 
-    const ai = getGenAI(getApiKeyFromReq(req));
+    const ai = await getGenAI(getApiKeyFromReq(req));
 
     const systemPrompt = `Bạn là chuyên gia khảo thí và đo lường đánh giá giáo dục hàng đầu của Bộ GD&ĐT Việt Nam theo Chương trình GDPT 2018 (Công văn 7991/BGDĐT-GDTrH, Thông tư 22/2021/TT-BGDĐT).
 Nhiệm vụ: Phân tích cấu trúc toàn diện của ĐỀ THI GỐC do giáo viên tải lên (bao gồm cả hình ảnh / đồ thị / sơ đồ có trong đề gốc).
@@ -1917,7 +1999,7 @@ Hãy nhận diện:
           },
           required: ['summary', 'totalEstimatedQuestions', 'partCounts', 'cleanExamText'],
         },
-        preferredModel: 'gemini-4-carbon',
+        preferredModel: 'gemini-helium',
       });
 
       const parsedAnalysis = safeParseAiJson(response.text, {});
@@ -1989,7 +2071,7 @@ app.post('/api/generate-similar-exams', async (req, res) => {
       return res.status(400).json({ error: 'Nội dung đề thi gốc không được để trống' });
     }
 
-    const ai = getGenAI(getApiKeyFromReq(req));
+    const ai = await getGenAI(getApiKeyFromReq(req));
     const count = Math.min(4, Math.max(1, Number(settings?.count) || 2));
     const examCodes: string[] = (settings?.examCodes && Array.isArray(settings.examCodes) && settings.examCodes.length >= count)
       ? settings.examCodes.slice(0, count)
@@ -2095,7 +2177,7 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
         hasPart3: parsedOrig.hasPart3,
         hasPart4: parsedOrig.hasPart4,
       }),
-      preferredModel: 'gemini-4-carbon',
+      preferredModel: 'gemini-helium',
     });
 
     const rawData = safeParseAiJson(response.text, []);
@@ -2138,7 +2220,7 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
               contents: opts.contents,
               responseMimeType: 'application/json',
               responseSchema: opts.responseSchema,
-              preferredModel: 'gemini-4-carbon',
+              preferredModel: 'gemini-helium',
             });
             return safeParseAiJson(r.text, []);
           },
@@ -2352,7 +2434,7 @@ app.post('/api/generate-exam-paper', async (req, res) => {
       return res.status(400).json({ error: 'Chưa có dữ liệu Ma trận và Bản đặc tả để tạo đề kiểm tra.' });
     }
 
-    const ai = getGenAI(getApiKeyFromReq(req));
+    const ai = await getGenAI(getApiKeyFromReq(req));
 
     // 1. Phân tích thống kê chính xác số lượng câu hỏi và điểm số từng dạng từ Ma trận & Bản đặc tả
     let totalMCRec = 0, totalMCComp = 0, totalMCApp = 0;
@@ -2607,7 +2689,7 @@ Hãy biên soạn đề kiểm tra MÃ ĐỀ: ${code} kèm đáp án chi tiết 
         contents: buildContentsWithTextbookPdf(userPrompt, textbookData),
         responseMimeType: 'application/json',
         responseSchema: examSchema,
-        preferredModel: 'gemini-4-carbon',
+        preferredModel: 'gemini-helium',
       });
 
       const parsedExam = safeParseAiJson(response.text, {});
@@ -2646,7 +2728,7 @@ Hãy biên soạn đề kiểm tra MÃ ĐỀ: ${code} kèm đáp án chi tiết 
               contents: opts.contents,
               responseMimeType: 'application/json',
               responseSchema: opts.responseSchema,
-              preferredModel: 'gemini-4-carbon',
+              preferredModel: 'gemini-helium',
             });
             return safeParseAiJson(r.text, []);
           },
@@ -2678,7 +2760,7 @@ app.post('/api/regenerate-diagram', async (req, res) => {
       return res.status(400).json({ error: 'Vui lòng nhập yêu cầu chỉnh sửa hình vẽ' });
     }
 
-    const ai = getGenAI(getApiKeyFromReq(req));
+    const ai = await getGenAI(getApiKeyFromReq(req));
 
     const systemInstruction = `Bạn là chuyên gia đồ họa sư phạm kỹ thuật số và toán/khoa học GDPT 2018. Nhiệm vụ của bạn là tạo mã nguồn SVG đơn lẻ chuẩn mực cho đề kiểm tra theo yêu cầu cụ thể của giáo viên.
 QUY TẮC BẮT BUỘC CHO MÃ SVG:
@@ -2724,7 +2806,7 @@ Hãy tạo lại mã SVG đẹp, chuẩn xác, đầy đủ chi tiết đúng th
       contents: prompt,
       responseMimeType: 'application/json',
       responseSchema: schema,
-      preferredModel: 'gemini-4-carbon',
+      preferredModel: 'gemini-helium',
     });
 
     const parsed = safeParseAiJson(response.text, {});
@@ -2805,7 +2887,7 @@ app.post('/api/generate-traditional-exam', async (req, res) => {
       return res.status(400).json({ error: 'Môn học và Khối lớp là bắt buộc.' });
     }
 
-    const ai = getGenAI(getApiKeyFromReq(req));
+    const ai = await getGenAI(getApiKeyFromReq(req));
 
     const actualPointPerMC = Number(pointPerMC) || 0.25;
     const actualMCScore = Number(multipleChoiceScore) || 7.0;
@@ -3114,7 +3196,7 @@ ${topicsPrompt}
       contents: buildContentsWithTextbookPdf(userPrompt, textbookData),
       responseMimeType: 'application/json',
       responseSchema: schema,
-      preferredModel: 'gemini-4-carbon',
+      preferredModel: 'gemini-helium',
     });
 
     const parsedData = safeParseAiJson(response.text, {});
@@ -3204,7 +3286,7 @@ ${topicsPrompt}
             contents: opts.contents,
             responseMimeType: 'application/json',
             responseSchema: opts.responseSchema,
-            preferredModel: 'gemini-4-carbon',
+            preferredModel: 'gemini-helium',
           });
           return safeParseAiJson(r.text, []);
         },
@@ -3252,7 +3334,7 @@ app.post('/api/regenerate-traditional-exam-paper', async (req, res) => {
       return res.status(400).json({ error: 'Danh sách đơn vị kiến thức ma trận không được để trống.' });
     }
 
-    const ai = getGenAI(getApiKeyFromReq(req));
+    const ai = await getGenAI(getApiKeyFromReq(req));
 
     const academicYear = titleInfo?.academicYear || '2026 - 2027';
 
@@ -3405,7 +3487,7 @@ LƯU Ý BẮT BUỘC:
       contents: buildContentsWithTextbookPdf(userPrompt, textbookData),
       responseMimeType: 'application/json',
       responseSchema: examPaperSchema,
-      preferredModel: 'gemini-4-carbon',
+      preferredModel: 'gemini-helium',
     });
 
     const rawParsedData = safeParseAiJson(response.text, {});
@@ -3439,7 +3521,7 @@ LƯU Ý BẮT BUỘC:
           contents: opts.contents,
           responseMimeType: 'application/json',
           responseSchema: opts.responseSchema,
-          preferredModel: 'gemini-4-carbon',
+          preferredModel: 'gemini-helium',
         });
         return safeParseAiJson(r.text, []);
       },
@@ -3470,7 +3552,7 @@ LƯU Ý BẮT BUỘC:
 app.post('/api/solve-traditional-answers', async (req, res) => {
   try {
     const { multipleChoiceQuestions, essayQuestions, subject, grade } = req.body;
-    const ai = getGenAI(getApiKeyFromReq(req));
+    const ai = await getGenAI(getApiKeyFromReq(req));
 
     const systemPrompt = `Bạn là chuyên gia thẩm định và giải đề thi hàng đầu Việt Nam môn ${subject || 'Khoa học tự nhiên'} Lớp ${grade || '7'}.
 NHIỆM VỤ:
@@ -3549,7 +3631,7 @@ ${JSON.stringify((essayQuestions || []).map((q: any) => ({
       contents: userPrompt,
       responseMimeType: 'application/json',
       responseSchema: solveSchema,
-      preferredModel: 'gemini-4-carbon',
+      preferredModel: 'gemini-helium',
     });
 
     const parsedData = safeParseAiJson(response.text, {});
@@ -3605,7 +3687,8 @@ async function enrichDocPayloadOnServer(doc?: UploadedDocPayload | null): Promis
   if (doc.fileType === 'pdf' && doc.base64Data && (!doc.extractedText || doc.extractedText.trim().length < 40)) {
     try {
       const buffer = Buffer.from(doc.base64Data, 'base64');
-      const parser = new PDFParse({ data: buffer });
+      const PDFParseCtor = await getPdfParseCtor();
+      const parser = new PDFParseCtor({ data: buffer });
       const textRes = await parser.getText();
       await parser.destroy();
       const extracted = textRes?.text || (typeof textRes === 'string' ? textRes : '');
@@ -3643,7 +3726,7 @@ app.post('/api/analyze-uploaded-matrix', async (req, res) => {
       Promise.all((Array.isArray(referenceFiles) ? referenceFiles : []).map((rf) => enrichDocPayloadOnServer(rf))),
     ]);
 
-    const ai = getGenAI(getApiKeyFromReq(req));
+    const ai = await getGenAI(getApiKeyFromReq(req));
     const contents = buildAnalyzeMatrixContents({
       matrixFile: enrichedMatrix,
       matrixText,
@@ -3658,7 +3741,7 @@ app.post('/api/analyze-uploaded-matrix', async (req, res) => {
       contents,
       responseMimeType: 'application/json',
       responseSchema: ANALYZE_MATRIX_RESPONSE_SCHEMA,
-      preferredModel: 'gemini-4-carbon',
+      preferredModel: 'gemini-helium',
     });
 
     const parsed = safeParseAiJson(response.text, {});
@@ -3718,7 +3801,7 @@ app.post('/api/generate-exam-from-uploaded-matrix', async (req, res) => {
     ]);
     const validRefs = enrichedRefs.filter(Boolean) as UploadedDocPayload[];
 
-    const ai = getGenAI(getApiKeyFromReq(req));
+    const ai = await getGenAI(getApiKeyFromReq(req));
     const countExams = Math.min(4, Math.max(1, Number(config?.numberOfExams) || 1));
     const rawCodes = String(config?.examCodes || '101, 102, 103, 104')
       .split(/[,;\s]+/)
@@ -3754,7 +3837,7 @@ app.post('/api/generate-exam-from-uploaded-matrix', async (req, res) => {
           contents,
           responseMimeType: 'application/json',
           responseSchema: schema,
-          preferredModel: 'gemini-4-carbon',
+          preferredModel: 'gemini-helium',
         });
 
         const parsed = safeParseAiJson(response.text, {});
@@ -3772,7 +3855,7 @@ app.post('/api/generate-exam-from-uploaded-matrix', async (req, res) => {
                 contents: opts.contents,
                 responseMimeType: 'application/json',
                 responseSchema: opts.responseSchema,
-                preferredModel: 'gemini-4-carbon',
+                preferredModel: 'gemini-helium',
               });
               return safeParseAiJson(r.text, []);
             },
@@ -3815,12 +3898,13 @@ app.post('/api/search-educational-images', async (req, res) => {
     // Dùng AI chuyển ngữ / tối ưu từ khóa tìm kiếm khoa học trên Wikimedia Commons
     let englishQuery = searchQuery;
     try {
-      const ai = getGenAI(getApiKeyFromReq(req));
+      const ai = await getGenAI(getApiKeyFromReq(req));
       const resp = await callGeminiWithFallback(ai, {
         systemInstruction:
           'You convert Vietnamese school exam questions or descriptions into concise English scientific search keywords (3-6 words) for Wikimedia Commons image search. Return ONLY the English search query string, no quotes or explanation.',
         contents: `Môn học: ${subject || 'Khoa học tự nhiên'}\nTừ khóa người dùng: ${searchQuery}\nCâu hỏi: ${qContext.slice(0, 600)}`,
-        preferredModel: 'gemini-4-carbon',
+        preferredModel: 'gemini-helium',
+        fastMode: true,
       });
       if (resp?.text && resp.text.trim().length > 2) {
         englishQuery = resp.text.trim().replace(/^["']|["']$/g, '');
@@ -3855,7 +3939,7 @@ app.post('/api/generate-question-image', async (req, res) => {
       return res.status(400).json({ error: 'Vui lòng nhập mô tả hình ảnh hoặc nội dung câu hỏi.' });
     }
 
-    const ai = getGenAI(getApiKeyFromReq(req));
+    const ai = await getGenAI(getApiKeyFromReq(req));
     const genRes = await generateGoogleEducationalImage(ai, {
       prompt: targetPrompt,
       questionText,
@@ -3879,7 +3963,8 @@ app.post('/api/generate-question-image', async (req, res) => {
         systemInstruction:
           'Convert the Vietnamese school exam prompt or question into concise English scientific keywords (3-6 words) for Wikimedia Commons image search. Return ONLY the English search query string.',
         contents: `Môn: ${subject}\nMô tả: ${targetPrompt}\nCâu hỏi: ${String(questionText || '').slice(0, 400)}`,
-        preferredModel: 'gemini-4-carbon',
+        preferredModel: 'gemini-helium',
+        fastMode: true,
       });
       if (qResp?.text && qResp.text.trim().length > 2) {
         englishQuery = qResp.text.trim().replace(/^["']|["']$/g, '');
@@ -3969,7 +4054,14 @@ async function startServer() {
 
   const listenWithFallback = (targetPort: number, remainingAttempts: number) => {
     const server = app.listen(targetPort, '0.0.0.0', () => {
+      console.log(`BHT_READY:${targetPort}`);
       console.log(`Server listening on port ${targetPort}`);
+      // Khởi tạo cache bản quyền sau khi đã mở cổng kết nối để không làm chậm khởi động
+      setImmediate(() => {
+        try {
+          licenseStore.getStatus();
+        } catch (_) {}
+      });
     });
     server.setTimeout(300000); // 5 minutes for AI generation
     server.keepAliveTimeout = 120000;

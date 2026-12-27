@@ -1,5 +1,4 @@
-import * as XLSX from 'xlsx';
-import mammoth from 'mammoth';
+import type * as XLSXTypes from 'xlsx';
 import {
   UploadedDocItem,
   UploadedMatrixAnalysis,
@@ -188,7 +187,10 @@ function convertDocxHtmlToStructuredData(html: string): { text: string; tables: 
 /**
  * Chuyển các sheet Excel (.xlsx/.xls) thành bảng văn bản chuẩn để AI đọc chính xác.
  */
-function convertWorkbookToStructuredData(workbook: XLSX.WorkBook): { text: string; tables: string[][][] } {
+function convertWorkbookToStructuredData(
+  workbook: XLSXTypes.WorkBook,
+  XLSX: typeof XLSXTypes
+): { text: string; tables: string[][][] } {
   const sections: string[] = [];
   const tables: string[][][] = [];
 
@@ -259,11 +261,12 @@ export async function extractDocumentForAI(file: File): Promise<UploadedDocItem>
 
   try {
     if (fileType === 'docx') {
+      const mammothMod = (await import('mammoth')).default;
       const arrayBuffer = await file.arrayBuffer();
       let structured = '';
       let previewTables: string[][][] = [];
       try {
-        const htmlRes = await mammoth.convertToHtml({ arrayBuffer });
+        const htmlRes = await mammothMod.convertToHtml({ arrayBuffer });
         const parsedDoc = convertDocxHtmlToStructuredData(htmlRes.value || '');
         structured = parsedDoc.text;
         previewTables = parsedDoc.tables;
@@ -271,7 +274,7 @@ export async function extractDocumentForAI(file: File): Promise<UploadedDocItem>
         // Fallback to raw text
       }
       if (!structured || structured.length < 20) {
-        const rawRes = await mammoth.extractRawText({ arrayBuffer });
+        const rawRes = await mammothMod.extractRawText({ arrayBuffer });
         structured = (rawRes.value || '').trim();
       }
       if (!structured) {
@@ -289,9 +292,10 @@ export async function extractDocumentForAI(file: File): Promise<UploadedDocItem>
     }
 
     if (fileType === 'xlsx') {
+      const XLSX = await import('xlsx');
       const arrayBuffer = await file.arrayBuffer();
       const workbook = XLSX.read(arrayBuffer, { type: 'array' });
-      const parsedBook = convertWorkbookToStructuredData(workbook);
+      const parsedBook = convertWorkbookToStructuredData(workbook, XLSX);
       if (!parsedBook.text) {
         throw new Error('File Excel rỗng, không có dữ liệu.');
       }

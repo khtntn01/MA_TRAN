@@ -1,5 +1,35 @@
-import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
-import mammoth from 'mammoth';
+import type {
+  GoogleGenAI,
+  Type as GeminiSchemaType,
+  ThinkingLevel as GeminiThinkingLevel,
+} from '@google/genai';
+
+const Type = {
+  TYPE_UNSPECIFIED: 'TYPE_UNSPECIFIED',
+  STRING: 'STRING',
+  NUMBER: 'NUMBER',
+  INTEGER: 'INTEGER',
+  BOOLEAN: 'BOOLEAN',
+  ARRAY: 'ARRAY',
+  OBJECT: 'OBJECT',
+} as unknown as typeof GeminiSchemaType;
+
+const ThinkingLevel = {
+  THINKING_LEVEL_UNSPECIFIED: 'THINKING_LEVEL_UNSPECIFIED',
+  MINIMAL: 'MINIMAL',
+  LOW: 'LOW',
+  MEDIUM: 'MEDIUM',
+  HIGH: 'HIGH',
+} as unknown as typeof GeminiThinkingLevel;
+
+let _clientMammothMod: any = null;
+async function getClientMammoth() {
+  if (!_clientMammothMod) {
+    const mod = await import('mammoth');
+    _clientMammothMod = (mod as any).default || mod;
+  }
+  return _clientMammothMod;
+}
 import { sanitizeExamObject, isAnswerWithDiagram, generateSvgForQuestion } from './vietnameseHelper';
 import { loadSavedLicenseInfo } from './licenseManager';
 import {
@@ -99,18 +129,26 @@ export function safeParseJsonText(rawText: string, fallback: any = {}): any {
   throw new Error('Không thể phân tích cú pháp JSON từ phản hồi của AI.');
 }
 
-function getClientGenAI(apiKey: string): GoogleGenAI {
-  return new GoogleGenAI({ apiKey: apiKey.trim() });
+let _ClientGoogleGenAICtor: any = null;
+async function getClientGenAI(apiKey: string): Promise<GoogleGenAI> {
+  if (!_ClientGoogleGenAICtor) {
+    const mod = await import('@google/genai');
+    _ClientGoogleGenAICtor = mod.GoogleGenAI;
+  }
+  return new _ClientGoogleGenAICtor({ apiKey: apiKey.trim() });
 }
 
 const CLIENT_STRONGEST_GEMINI_MODELS = [
-  'gemini-4-carbon',
+  'gemini-helium',
   'gemini-4-neon',
+  'gemini-4-carbon',
   'gemini-4-hydrogen',
   'gemini-3.8-flash',
   'gemini-3.1-pro-preview',
   'gemini-2.5-flash',
 ];
+
+const clientUnavailableModelUntil = new Map<string, number>();
 
 async function callClientGeminiWithFallback(
   ai: GoogleGenAI,
@@ -120,6 +158,7 @@ async function callClientGeminiWithFallback(
     responseMimeType?: string;
     responseSchema?: any;
     preferredModel?: string;
+    fastMode?: boolean;
   }
 ) {
   if (typeof window !== 'undefined') {
@@ -131,22 +170,38 @@ async function callClientGeminiWithFallback(
       );
     }
   }
-  const preferred = options.preferredModel || 'gemini-4-carbon';
-  const modelsToTry = [preferred, ...CLIENT_STRONGEST_GEMINI_MODELS].filter(
+  const preferred = options.preferredModel || 'gemini-helium';
+  const orderedModels = [preferred, ...CLIENT_STRONGEST_GEMINI_MODELS].filter(
     (m, i, a) => Boolean(m) && a.indexOf(m) === i
   );
+  const now = Date.now();
+  const activeModels = orderedModels.filter((m) => (clientUnavailableModelUntil.get(m) || 0) <= now);
+  const modelsToTry = activeModels.length > 0 ? activeModels : orderedModels;
 
   let lastError: any = null;
 
   for (const model of modelsToTry) {
+    let stripThinking = false;
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
         const config: any = {};
         if (options.systemInstruction) config.systemInstruction = options.systemInstruction;
         if (options.responseMimeType) config.responseMimeType = options.responseMimeType;
         if (options.responseSchema) config.responseSchema = options.responseSchema;
-        if (model === 'gemini-3.1-pro-preview' || model === 'gemini-3.8-flash') {
-          config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+        if (!stripThinking) {
+          if (
+            model === 'gemini-helium' ||
+            model === 'gemini-4-neon' ||
+            model === 'gemini-4-carbon' ||
+            model === 'gemini-4-hydrogen' ||
+            model === 'gemini-3.8-flash'
+          ) {
+            config.thinkingConfig = {
+              thinkingLevel: options.fastMode ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW,
+            };
+          } else if (model === 'gemini-3.1-pro-preview') {
+            config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+          }
         }
 
         const response = await ai.models.generateContent({
@@ -161,12 +216,26 @@ async function callClientGeminiWithFallback(
       } catch (err: any) {
         lastError = err;
         const msg = String(err?.message || err);
+        const lowerMsg = msg.toLowerCase();
+        if (
+          !stripThinking &&
+          attempt < 2 &&
+          (lowerMsg.includes('thinkingconfig') || lowerMsg.includes('thinking_level') || lowerMsg.includes('thinking level'))
+        ) {
+          stripThinking = true;
+          continue;
+        }
+        if (lowerMsg.includes('404') || lowerMsg.includes('not_found') || lowerMsg.includes('is not found')) {
+          clientUnavailableModelUntil.set(model, Date.now() + 30 * 60 * 1000);
+        } else if (lowerMsg.includes('429') || lowerMsg.includes('resource_exhausted')) {
+          clientUnavailableModelUntil.set(model, Date.now() + 60 * 1000);
+        }
         const isTransientServer =
           msg.includes('503') ||
           msg.includes('UNAVAILABLE') ||
           msg.includes('500');
         if (isTransientServer && attempt < 2) {
-          await new Promise((r) => setTimeout(r, 900));
+          await new Promise((r) => setTimeout(r, 600));
           continue;
         }
         break;
@@ -221,12 +290,13 @@ export async function executeClientSideGeminiFallback(
       };
     }
 
-    const ai = getClientGenAI(apiKey);
+    const ai = await getClientGenAI(apiKey);
 
     // 1. Verify API key
     if (endpoint.includes('/api/verify-api-key')) {
       const response = await callClientGeminiWithFallback(ai, {
-        preferredModel: 'gemini-4-carbon',
+        preferredModel: 'gemini-helium',
+        fastMode: true,
         contents: 'Ping: trả về duy nhất chữ "PONG".',
       });
       return {
@@ -246,7 +316,7 @@ export async function executeClientSideGeminiFallback(
       let extractedText = typeof fileText === 'string' ? fileText.trim() : '';
       if (!extractedText && base64Data) {
         const res = await callClientGeminiWithFallback(ai, {
-          preferredModel: 'gemini-4-carbon',
+          preferredModel: 'gemini-helium',
           contents: [
             {
               inlineData: {
@@ -794,7 +864,7 @@ ${buildStrictCurriculumLockInstruction(subject, grade)}`,
               contents: opts.contents,
               responseMimeType: 'application/json',
               responseSchema: opts.responseSchema,
-              preferredModel: 'gemini-4-carbon',
+              preferredModel: 'gemini-helium',
             });
             return safeParseJsonText(r.text || '[]', []);
           },
@@ -956,7 +1026,7 @@ ${buildStrictCurriculumLockInstruction(subject, grade)}`,
             contents: opts.contents,
             responseMimeType: 'application/json',
             responseSchema: opts.responseSchema,
-            preferredModel: 'gemini-4-carbon',
+            preferredModel: 'gemini-helium',
           });
           return safeParseJsonText(r.text || '[]', []);
         },
@@ -1117,7 +1187,7 @@ QUY TẮC HÌNH VẼ: Nếu câu hỏi có hình vẽ/đồ thị/sơ đồ/hìn
                 contents: opts.contents,
                 responseMimeType: 'application/json',
                 responseSchema: opts.responseSchema,
-                preferredModel: 'gemini-4-carbon',
+                preferredModel: 'gemini-helium',
               });
               return safeParseJsonText(r.text || '[]', []);
             },
@@ -1151,6 +1221,7 @@ QUY TẮC HÌNH VẼ: Nếu câu hỏi có hình vẽ/đồ thị/sơ đồ/hìn
           for (let i = 0; i < len; i++) {
             bytes[i] = binaryString.charCodeAt(i);
           }
+          const mammoth = await getClientMammoth();
           const htmlRes = await mammoth.convertToHtml({ arrayBuffer: bytes.buffer });
           if (htmlRes?.value && htmlRes.value.trim().length > 0) {
             const parsedHtml = extractImagesFromHtmlAndConvertMarkers(htmlRes.value);
@@ -1272,7 +1343,7 @@ Hãy nhận diện:
             },
             required: ['summary', 'totalEstimatedQuestions', 'partCounts', 'cleanExamText'],
           },
-          preferredModel: 'gemini-4-carbon',
+          preferredModel: 'gemini-helium',
         });
 
         const parsedAnalysis = safeParseJsonText(response.text || '{}', {});
@@ -1416,7 +1487,7 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
           hasPart3: parsedOrig.hasPart3,
           hasPart4: parsedOrig.hasPart4,
         }),
-        preferredModel: 'gemini-4-carbon',
+        preferredModel: 'gemini-helium',
       });
 
       const rawData = safeParseJsonText(response.text || '[]', []);
@@ -1455,7 +1526,7 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
                 contents: opts.contents,
                 responseMimeType: 'application/json',
                 responseSchema: opts.responseSchema,
-                preferredModel: 'gemini-4-carbon',
+                preferredModel: 'gemini-helium',
               });
               return safeParseJsonText(r.text || '[]', []);
             },
@@ -1547,7 +1618,7 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
         contents,
         responseMimeType: 'application/json',
         responseSchema: ANALYZE_MATRIX_RESPONSE_SCHEMA,
-        preferredModel: 'gemini-4-carbon',
+        preferredModel: 'gemini-helium',
       });
 
       const parsed = safeParseJsonText(response.text || '{}', {});
@@ -1621,7 +1692,7 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
             contents,
             responseMimeType: 'application/json',
             responseSchema: schema,
-            preferredModel: 'gemini-4-carbon',
+            preferredModel: 'gemini-helium',
           });
 
           const parsed = safeParseJsonText(response.text || '{}', {});
@@ -1639,7 +1710,7 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
                   contents: opts.contents,
                   responseMimeType: 'application/json',
                   responseSchema: opts.responseSchema,
-                  preferredModel: 'gemini-4-carbon',
+                  preferredModel: 'gemini-helium',
                 });
                 return safeParseJsonText(r.text || '[]', []);
               },
@@ -1670,7 +1741,7 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
           systemInstruction:
             'Convert the Vietnamese school exam question or search keyword into concise English scientific keywords (3-6 words) for Wikimedia Commons image search. Return ONLY the English search query string.',
           contents: `Môn: ${subject}\nTừ khóa: ${searchQuery}\nCâu hỏi: ${qContext.slice(0, 500)}`,
-          preferredModel: 'gemini-4-carbon',
+          preferredModel: 'gemini-helium',
         });
         if (resp?.text && resp.text.trim().length > 2) {
           englishQuery = resp.text.trim().replace(/^["']|["']$/g, '');
@@ -1722,7 +1793,7 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
           systemInstruction:
             'Convert the Vietnamese school exam prompt or question into concise English scientific keywords (3-6 words) for Wikimedia Commons image search. Return ONLY the English search query string.',
           contents: `Môn: ${subject}\nMô tả: ${targetPrompt}\nCâu hỏi: ${String(questionText || '').slice(0, 400)}`,
-          preferredModel: 'gemini-4-carbon',
+          preferredModel: 'gemini-helium',
         });
         if (qResp?.text && qResp.text.trim().length > 2) {
           englishQuery = qResp.text.trim().replace(/^["']|["']$/g, '');

@@ -1,5 +1,3 @@
-import * as XLSX from 'xlsx';
-import mammoth from 'mammoth';
 import { LearningObjectives } from '../types';
 import { safeApiCall } from './apiHelper';
 
@@ -15,6 +13,7 @@ export interface ParsedCurriculumItem {
  * Trích xuất danh sách Chủ đề, Bài học và Yêu cầu cần đạt từ file Excel (.xlsx, .xls)
  */
 export async function parseExcelCurriculum(file: File): Promise<ParsedCurriculumItem[]> {
+  const XLSX = await import('xlsx');
   const arrayBuffer = await file.arrayBuffer();
   const workbook = XLSX.read(arrayBuffer, { type: 'array' });
   const firstSheetName = workbook.SheetNames[0];
@@ -161,6 +160,8 @@ export async function parseWordCurriculum(
   file: File,
   opts: { subject?: string; grade?: string } = {}
 ): Promise<ParsedCurriculumItem[]> {
+  const mammothMod = await import('mammoth');
+  const mammoth = (mammothMod as any).default || mammothMod;
   const arrayBuffer = await file.arrayBuffer();
   const { value: rawText } = await mammoth.extractRawText({ arrayBuffer });
 

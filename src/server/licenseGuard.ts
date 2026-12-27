@@ -244,7 +244,13 @@ function writeRegistryAnchor(regKeyPath: string | null | undefined, payload: Ser
 }
 
 export function createLicenseStore(options: LicenseStoreOptions = {}) {
-  const hwid = options.hwid || computeMachineHwidServer();
+  let resolvedHwid = options.hwid || '';
+  function getHwid(): string {
+    if (!resolvedHwid) {
+      resolvedHwid = computeMachineHwidServer();
+    }
+    return resolvedHwid;
+  }
   const primaryFilePath = options.primaryFilePath || getDefaultPrimaryFilePath();
   const backupFilePaths = options.backupFilePaths ?? getDefaultBackupFilePaths();
   const registryKeyPath =
@@ -266,6 +272,7 @@ export function createLicenseStore(options: LicenseStoreOptions = {}) {
     needsPersist: boolean;
     pendingVerifyKey?: string;
   } {
+    const hwid = getHwid();
     const nowMs = nowFn();
     const candidates: Array<Partial<LicenseInfo>> = [];
     let tampered = false;
@@ -375,6 +382,7 @@ export function createLicenseStore(options: LicenseStoreOptions = {}) {
   }
 
   function persistLicense(nextRaw: Partial<LicenseInfo>, options?: { forceRegistry?: boolean; explicitTimestampMs?: number }): LicenseInfo {
+    const hwid = getHwid();
     const nowMs = options?.explicitTimestampMs ?? nowFn();
     const { effective: current } = readAllAnchors(false);
 
@@ -514,7 +522,9 @@ export function createLicenseStore(options: LicenseStoreOptions = {}) {
   }
 
   return {
-    hwid,
+    get hwid() {
+      return getHwid();
+    },
     getStatus,
     getPendingVerifyKey,
     saveUpdate,

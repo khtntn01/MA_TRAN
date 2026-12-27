@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { FullExamPlan, GeneratedExamPaper } from '../types';
 import {
   Sparkles,
@@ -16,11 +16,13 @@ import {
   Edit3,
   ImagePlus,
 } from 'lucide-react';
-import { exportExamPaperToWord, exportFullExamDossierToWord } from '../utils/exportExamPaperWord';
 import { calculateTotals } from '../utils/calculations';
 import { sanitizeAndFixSvg, fixVietnameseText, sanitizeExamObject, generateSvgForQuestion, isQuestionWithDiagram, isAnswerWithDiagram } from '../utils/vietnameseHelper';
 import { safeApiCall } from '../utils/apiHelper';
-import { EditDiagramModal } from './EditDiagramModal';
+
+const EditDiagramModal = React.lazy(() =>
+  import('./EditDiagramModal').then((m) => ({ default: m.EditDiagramModal }))
+);
 
 interface ExamGeneratorSectionProps {
   plan: FullExamPlan;
@@ -285,6 +287,7 @@ export const ExamGeneratorSection: React.FC<ExamGeneratorSectionProps> = ({ plan
     if (!currentExam) return;
     try {
       setIsExportingWord(true);
+      const { exportExamPaperToWord } = await import('../utils/exportExamPaperWord');
       await exportExamPaperToWord(currentExam, plan);
     } catch (err) {
       console.error('Lỗi xuất file Word đề thi:', err);
@@ -298,6 +301,7 @@ export const ExamGeneratorSection: React.FC<ExamGeneratorSectionProps> = ({ plan
     if (!currentExam) return;
     try {
       setIsExportingDossier(true);
+      const { exportFullExamDossierToWord } = await import('../utils/exportExamPaperWord');
       await exportFullExamDossierToWord(plan, currentExam);
     } catch (err) {
       console.error('Lỗi xuất trọn bộ hồ sơ:', err);
@@ -1342,17 +1346,19 @@ export const ExamGeneratorSection: React.FC<ExamGeneratorSectionProps> = ({ plan
 
       {/* Modal chỉnh sửa hình vẽ & đồ thị (Hỗ trợ toạ độ & Convert to Shape trong Word) */}
       {editingDiagram && (
-        <EditDiagramModal
-          isOpen={true}
-          onClose={() => setEditingDiagram(null)}
-          onSave={handleSaveDiagram}
-          questionNumber={editingDiagram.questionNumber}
-          initialSvg={editingDiagram.imageSvg}
-          initialImageUrl={editingDiagram.imageUrl}
-          initialCaption={editingDiagram.imageDescription}
-          questionText={editingDiagram.questionText}
-          subject={currentExam?.subject || plan.titleInfo.subject}
-        />
+        <Suspense fallback={null}>
+          <EditDiagramModal
+            isOpen={true}
+            onClose={() => setEditingDiagram(null)}
+            onSave={handleSaveDiagram}
+            questionNumber={editingDiagram.questionNumber}
+            initialSvg={editingDiagram.imageSvg}
+            initialImageUrl={editingDiagram.imageUrl}
+            initialCaption={editingDiagram.imageDescription}
+            questionText={editingDiagram.questionText}
+            subject={currentExam?.subject || plan.titleInfo.subject}
+          />
+        </Suspense>
       )}
     </div>
   );

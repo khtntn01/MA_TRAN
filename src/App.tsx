@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { FullExamPlan, MatrixUnitItem, GeneratedExamPaper, AppMode } from './types';
 import { SAMPLE_EXAMS } from './data/sampleExams';
 import { calculateTotals } from './utils/calculations';
@@ -7,20 +7,9 @@ import { ScoreSummaryBar } from './components/ScoreSummaryBar';
 import { ExamMetaForm } from './components/ExamMetaForm';
 import { MatrixTable } from './components/MatrixTable';
 import { SpecificationTable } from './components/SpecificationTable';
-import { AIGeneratorModal } from './components/AIGeneratorModal';
-import { SampleSelectorModal } from './components/SampleSelectorModal';
 import { EditUnitModal } from './components/EditUnitModal';
 import { FileText, FileSpreadsheet, Sparkles, BookOpen, Plus, Info, Download, Printer, CheckCircle2, FilePlus2 } from 'lucide-react';
-import { exportExamToWord } from './utils/exportWord';
-import { exportExamToExcel } from './utils/exportExcel';
-import { exportFullExamDossierToWord, exportExamPaperToWord } from './utils/exportExamPaperWord';
 import { ExamGeneratorSection } from './components/ExamGeneratorSection';
-import { SimilarExamGenerator } from './components/SimilarExamGenerator';
-import { TraditionalExamManager } from './components/traditional/TraditionalExamManager';
-import { MatrixUploadExamGenerator } from './components/MatrixUploadExamGenerator';
-import { HelpGuideView } from './components/HelpGuideView';
-import { BuyMeCoffeeView } from './components/BuyMeCoffeeView';
-import { LicenseLockGate } from './components/LicenseLockGate';
 import {
   LicenseInfo,
   evaluateLicenseAccess,
@@ -30,6 +19,31 @@ import {
   syncAndLoadPersistentLicenseInfo,
   verifyLicenseShared,
 } from './utils/licenseManager';
+
+const AIGeneratorModal = React.lazy(() =>
+  import('./components/AIGeneratorModal').then((m) => ({ default: m.AIGeneratorModal }))
+);
+const SampleSelectorModal = React.lazy(() =>
+  import('./components/SampleSelectorModal').then((m) => ({ default: m.SampleSelectorModal }))
+);
+const SimilarExamGenerator = React.lazy(() =>
+  import('./components/SimilarExamGenerator').then((m) => ({ default: m.SimilarExamGenerator }))
+);
+const TraditionalExamManager = React.lazy(() =>
+  import('./components/traditional/TraditionalExamManager').then((m) => ({ default: m.TraditionalExamManager }))
+);
+const MatrixUploadExamGenerator = React.lazy(() =>
+  import('./components/MatrixUploadExamGenerator').then((m) => ({ default: m.MatrixUploadExamGenerator }))
+);
+const HelpGuideView = React.lazy(() =>
+  import('./components/HelpGuideView').then((m) => ({ default: m.HelpGuideView }))
+);
+const BuyMeCoffeeView = React.lazy(() =>
+  import('./components/BuyMeCoffeeView').then((m) => ({ default: m.BuyMeCoffeeView }))
+);
+const LicenseLockGate = React.lazy(() =>
+  import('./components/LicenseLockGate').then((m) => ({ default: m.LicenseLockGate }))
+);
 
 const STORAGE_KEY = 'cv7991_exam_plan_state';
 
@@ -323,9 +337,11 @@ export default function App() {
     try {
       setIsExportingWord(true);
       if (latestGeneratedExam) {
+        const { exportFullExamDossierToWord } = await import('./utils/exportExamPaperWord');
         // Tải trọn bộ hồ sơ gồm Ma trận + Bản đặc tả + Đề thi mới tạo & Đáp án chi tiết
         await exportFullExamDossierToWord(plan, latestGeneratedExam);
       } else {
+        const { exportExamToWord } = await import('./utils/exportWord');
         await exportExamToWord(plan);
       }
     } catch (err) {
@@ -340,6 +356,7 @@ export default function App() {
     if (!accessAllowed || !latestGeneratedExam) return;
     try {
       setIsExportingExamOnly(true);
+      const { exportExamPaperToWord } = await import('./utils/exportExamPaperWord');
       await exportExamPaperToWord(latestGeneratedExam, plan);
     } catch (err) {
       console.error(err);
@@ -349,7 +366,7 @@ export default function App() {
     }
   };
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     if (!accessAllowed) {
       alert('Bản quyền hoặc thời gian dùng thử đã hết hạn. Vui lòng nhập Mã Key mới hoặc gia hạn.');
       return;
@@ -360,6 +377,7 @@ export default function App() {
     }
     try {
       setIsExportingExcel(true);
+      const { exportExamToExcel } = await import('./utils/exportExcel');
       exportExamToExcel(plan);
     } catch (err) {
       console.error(err);
@@ -419,36 +437,48 @@ export default function App() {
       {/* Main Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
         {currentMode === 'help_guide' ? (
-          <HelpGuideView
-            onNavigateMode={(mode, hash) => {
-              setCurrentMode(mode);
-              window.location.hash = hash;
-            }}
-          />
+          <Suspense fallback={<div className="py-12 text-center text-sm text-slate-500">Đang tải hướng dẫn sử dụng...</div>}>
+            <HelpGuideView
+              onNavigateMode={(mode, hash) => {
+                setCurrentMode(mode);
+                window.location.hash = hash;
+              }}
+            />
+          </Suspense>
         ) : currentMode === 'buy_coffee' ? (
-          <BuyMeCoffeeView
-            onNavigateMode={(mode, hash) => {
-              setCurrentMode(mode);
-              window.location.hash = hash;
-            }}
-            externalLicenseInfo={licenseInfo}
-            onLicenseChanged={setLicenseInfo}
-          />
+          <Suspense fallback={<div className="py-12 text-center text-sm text-slate-500">Đang tải thông tin bản quyền...</div>}>
+            <BuyMeCoffeeView
+              onNavigateMode={(mode, hash) => {
+                setCurrentMode(mode);
+                window.location.hash = hash;
+              }}
+              externalLicenseInfo={licenseInfo}
+              onLicenseChanged={setLicenseInfo}
+            />
+          </Suspense>
         ) : !accessAllowed ? (
-          <LicenseLockGate
-            licenseInfo={licenseInfo}
-            onLicenseUpdated={setLicenseInfo}
-            onOpenCoffeeView={() => {
-              setCurrentMode('buy_coffee');
-              window.location.hash = '#moi-ly-cafe';
-            }}
-          />
+          <Suspense fallback={<div className="py-12 text-center text-sm text-slate-500">Đang kiểm tra trạng thái bản quyền...</div>}>
+            <LicenseLockGate
+              licenseInfo={licenseInfo}
+              onLicenseUpdated={setLicenseInfo}
+              onOpenCoffeeView={() => {
+                setCurrentMode('buy_coffee');
+                window.location.hash = '#moi-ly-cafe';
+              }}
+            />
+          </Suspense>
         ) : currentMode === 'similar_exam' ? (
-          <SimilarExamGenerator onBackToMatrix={() => setCurrentMode('matrix_plan')} />
+          <Suspense fallback={<div className="py-12 text-center text-sm text-slate-500">Đang tải trình tạo đề tương tự...</div>}>
+            <SimilarExamGenerator onBackToMatrix={() => setCurrentMode('matrix_plan')} />
+          </Suspense>
         ) : currentMode === 'traditional_exam' ? (
-          <TraditionalExamManager />
+          <Suspense fallback={<div className="py-12 text-center text-sm text-slate-500">Đang tải trình tạo đề cấu trúc mẫu...</div>}>
+            <TraditionalExamManager />
+          </Suspense>
         ) : currentMode === 'matrix_upload_exam' ? (
-          <MatrixUploadExamGenerator />
+          <Suspense fallback={<div className="py-12 text-center text-sm text-slate-500">Đang tải trình tạo đề từ ma trận...</div>}>
+            <MatrixUploadExamGenerator />
+          </Suspense>
         ) : (
           <>
 
@@ -656,14 +686,14 @@ export default function App() {
             {plan.items.length > 0 && (
               <div className="fixed bottom-4 right-4 z-20 flex sm:hidden items-center gap-2">
                 <button
-                  onClick={() => exportExamToWord(plan)}
+                  onClick={handleExportWord}
                   className="p-3 bg-blue-700 text-white rounded-full shadow-lg hover:bg-blue-800"
                   title="Xuất Word"
                 >
                   <FileText className="w-5 h-5" />
                 </button>
                 <button
-                  onClick={() => exportExamToExcel(plan)}
+                  onClick={handleExportExcel}
                   className="p-3 bg-emerald-700 text-white rounded-full shadow-lg hover:bg-emerald-800"
                   title="Xuất Excel"
                 >
@@ -688,17 +718,25 @@ export default function App() {
       </footer>
 
       {/* Modals */}
-      <AIGeneratorModal
-        isOpen={isAIModalOpen}
-        onClose={() => setIsAIModalOpen(false)}
-        onGenerated={handleUpdatePlan}
-      />
+      {isAIModalOpen && (
+        <Suspense fallback={null}>
+          <AIGeneratorModal
+            isOpen={isAIModalOpen}
+            onClose={() => setIsAIModalOpen(false)}
+            onGenerated={handleUpdatePlan}
+          />
+        </Suspense>
+      )}
 
-      <SampleSelectorModal
-        isOpen={isSampleModalOpen}
-        onClose={() => setIsSampleModalOpen(false)}
-        onSelectSample={handleUpdatePlan}
-      />
+      {isSampleModalOpen && (
+        <Suspense fallback={null}>
+          <SampleSelectorModal
+            isOpen={isSampleModalOpen}
+            onClose={() => setIsSampleModalOpen(false)}
+            onSelectSample={handleUpdatePlan}
+          />
+        </Suspense>
+      )}
 
       <EditUnitModal
         item={editingItem}

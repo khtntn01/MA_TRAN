@@ -1,4 +1,3 @@
-import mammoth from 'mammoth';
 import { TextbookReferenceData, TextbookReferenceLink } from '../types';
 import { safeApiCall, getUserApiKey } from './apiHelper';
 
@@ -98,6 +97,8 @@ export async function extractTextbookFileClient(
 
   if (lower.endsWith('.docx')) {
     onStatus?.(`Đang đọc file Word (${(file.size / (1024 * 1024)).toFixed(1)} MB)...`);
+    const mammothMod = await import('mammoth');
+    const mammoth = (mammothMod as any).default || mammothMod;
     const buffer = await file.arrayBuffer();
     const { value } = await mammoth.extractRawText({ arrayBuffer: buffer });
     const cleanText = (value || '').trim();
