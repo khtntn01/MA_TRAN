@@ -463,8 +463,10 @@ export const SimilarExamGenerator: React.FC<SimilarExamGeneratorProps> = ({ onBa
 
     setIsGenerating(true);
     setGenError(null);
-    setGenerationStep('AI đang phân tích cấu trúc, mạch kiến thức & ma trận ngầm của đề gốc...');
+    setGenerationStep(`Đang chuẩn bị tạo song song ${count} mã đề tương tự...`);
 
+    let stepTimer1: ReturnType<typeof setTimeout> | undefined;
+    let stepTimer2: ReturnType<typeof setTimeout> | undefined;
     try {
       const parsedCodes = examCodes
         .split(',')
@@ -475,25 +477,45 @@ export const SimilarExamGenerator: React.FC<SimilarExamGeneratorProps> = ({ onBa
         ? parsedCodes.slice(0, count)
         : Array.from({ length: count }, (_, i) => String(101 + i));
 
-      setTimeout(() => {
-        setGenerationStep(`Đang xây dựng ${count} bộ câu hỏi tương tự theo dạng toán & độ khó đề gốc...`);
-      }, 3500);
+      stepTimer1 = setTimeout(() => {
+        setGenerationStep(`AI đang tạo song song ${count} mã đề (${codesToUse.join(', ')}) bám sát đề gốc...`);
+      }, 2500);
 
-      setTimeout(() => {
-        setGenerationStep('Đang vẽ hình minh họa & lập bảng đáp án kèm barem thang điểm 10.0...');
-      }, 7500);
+      stepTimer2 = setTimeout(() => {
+        setGenerationStep('Đang rà soát nhanh hình minh họa, đáp án chi tiết & barem thang điểm 10.0...');
+      }, 8500);
+
+      const hasImageCues =
+        (analysis?.questionImageMap?.length || 0) > 0 ||
+        /(\[HÌNH ẢNH|hình vẽ|hình bên|đồ thị|sơ đồ|hình chiếu|mạch điện|bảng biến thiên|thấu kính|gương|quang tâm|lực tác dụng)/i.test(
+          examText
+        );
+
+      const rawOrigImages = hasImageCues ? (analysis?.originalImages || []).slice(0, 6) : [];
+      const compactOrigImages =
+        rawOrigImages.length > 0
+          ? await Promise.all(
+              rawOrigImages.map((im) =>
+                createCompactImageForParse({
+                  id: im.id,
+                  mimeType: im.mimeType,
+                  base64Data: im.dataUrl.includes(',') ? im.dataUrl.split(',')[1] : '',
+                  dataUrl: im.dataUrl,
+                })
+              )
+            )
+          : [];
+
+      const shouldSendPdfBase64 =
+        hasImageCues && originalPdfBase64 && originalPdfBase64.length <= 8 * 1024 * 1024;
 
       const apiRes = await safeApiCall('/api/generate-similar-exams', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           originalExamText: examText,
-          originalPdfBase64: originalPdfBase64 || undefined,
-          originalImages: (analysis?.originalImages || []).slice(0, 12).map((im) => ({
-            id: im.id,
-            mimeType: im.mimeType,
-            base64Data: im.dataUrl.includes(',') ? im.dataUrl.split(',')[1] : '',
-          })),
+          originalPdfBase64: shouldSendPdfBase64 ? originalPdfBase64 : undefined,
+          originalImages: compactOrigImages,
           questionImageMap: analysis?.questionImageMap || [],
           settings: {
             count,
@@ -550,6 +572,8 @@ export const SimilarExamGenerator: React.FC<SimilarExamGeneratorProps> = ({ onBa
       console.error('Lỗi tạo đề tương tự:', err);
       setGenError(err.message || 'Lỗi kết nối khi gọi AI tạo đề tương tự.');
     } finally {
+      if (stepTimer1) clearTimeout(stepTimer1);
+      if (stepTimer2) clearTimeout(stepTimer2);
       setIsGenerating(false);
       setGenerationStep('');
     }
@@ -2215,6 +2239,7 @@ export const SimilarExamGenerator: React.FC<SimilarExamGeneratorProps> = ({ onBa
           initialCaption={editingDiagram.caption}
           questionText={editingDiagram.text}
           subject={subject}
+          grade={grade}
         />
       )}
     </div>

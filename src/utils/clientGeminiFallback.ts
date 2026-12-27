@@ -1307,7 +1307,7 @@ Trả về JSON gọn nhẹ với:
       }`;
 
       const canSendPdfInline = Boolean(
-        base64Data && isPdf && (!hasUsableFileText || base64Data.length <= 12 * 1024 * 1024)
+        base64Data && isPdf && (!hasUsableFileText || base64Data.length <= 8 * 1024 * 1024)
       );
       let contentsPayload: any;
       if (canSendPdfInline) {
@@ -1391,7 +1391,7 @@ Trả về JSON gọn nhẹ với:
             responseSchema: responseSchemaObj,
             preferredModel: 'gemini-helium',
             fastMode: true,
-            timeoutMs: hasUsableFileText ? (canSendPdfInline ? 25000 : 18000) : 45000,
+            timeoutMs: hasUsableFileText ? (canSendPdfInline ? 15000 : 15000) : 45000,
           });
         } catch (primaryErr) {
           if (hasUsableFileText && (canSendPdfInline || collectedImages.length > 0)) {
@@ -1402,7 +1402,7 @@ Trả về JSON gọn nhẹ với:
               responseSchema: responseSchemaObj,
               preferredModel: 'gemini-helium',
               fastMode: true,
-              timeoutMs: 15000,
+              timeoutMs: 12000,
             });
           } else {
             throw primaryErr;
@@ -1524,43 +1524,86 @@ Nếu đề gốc (hoặc file PDF / hình ảnh đính kèm) có câu hỏi s�
 
 Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(', ')}) với toàn bộ câu hỏi rõ ràng, chi tiết cho từng phần. Trả về định dạng JSON array theo đúng schema.`;
 
-      const validOrigImages = Array.isArray(originalImages)
-        ? originalImages.filter((im: any) => im && im.base64Data && im.mimeType).slice(0, 8)
-        : [];
-      let similarContents: any = userPrompt;
-      if (originalPdfBase64) {
-        similarContents = [
-          { inlineData: { data: originalPdfBase64, mimeType: 'application/pdf' } },
-          { text: userPrompt },
-        ];
-      } else if (validOrigImages.length > 0) {
-        similarContents = [
-          { text: userPrompt },
-          ...validOrigImages.map((im: any) => ({
-            inlineData: { data: im.base64Data, mimeType: im.mimeType },
-          })),
-        ];
-      }
+      const hasImageCues =
+        (Array.isArray(questionImageMap) && questionImageMap.length > 0) ||
+        /(\[HÌNH ẢNH|hình vẽ|hình bên|đồ thị|sơ đồ|hình chiếu|mạch điện|bảng biến thiên|thấu kính|gương|quang tâm|lực tác dụng)/i.test(
+          String(originalExamText)
+        );
 
-      const response = await callClientGeminiWithFallback(ai, {
-        systemInstruction: systemPrompt,
-        contents: similarContents,
-        responseMimeType: 'application/json',
-        responseSchema: buildSimilarExamSchemaClient({
-          hasPart1: parsedOrig.hasPart1,
-          hasPart2: parsedOrig.hasPart2,
-          hasPart3: parsedOrig.hasPart3,
-          hasPart4: parsedOrig.hasPart4,
-        }),
-        preferredModel: 'gemini-helium',
+      const validOrigImages =
+        hasImageCues && Array.isArray(originalImages)
+          ? originalImages.filter((im: any) => im && im.base64Data && im.mimeType).slice(0, 6)
+          : [];
+      const canAttachPdf = Boolean(
+        hasImageCues && originalPdfBase64 && String(originalPdfBase64).length <= 8 * 1024 * 1024
+      );
+      const perExamSchema = buildSimilarExamSchemaClient({
+        hasPart1: parsedOrig.hasPart1,
+        hasPart2: parsedOrig.hasPart2,
+        hasPart3: parsedOrig.hasPart3,
+        hasPart4: parsedOrig.hasPart4,
       });
+      const trimmedOrigText = String(originalExamText).slice(0, 26000);
 
-      const rawData = safeParseJsonText(response.text || '[]', []);
-      const listData = Array.isArray(rawData) ? rawData : [rawData];
+      const buildSingleCodeContents = (targetCode: string, idx: number): any => {
+        const singleUserPrompt = `ĐỀ THI GỐC ĐỂ PHÂN TÍCH VÀ TẠO ĐỀ TƯƠNG TỰ:
+Môn: ${subject} - Lớp: ${grade} - Thời gian: ${duration} phút
+Trường: ${school} - Năm học: ${year}
+Tiêu đề: ${examTitle}
+${imageHintLines}
+
+NỘI DUNG ĐỀ GỐC:
+${trimmedOrigText}
+
+LƯU Ý ĐẶC BIỆT VỀ HÌNH ẢNH TƯƠNG TỰ:
+Nếu đề gốc (hoặc file PDF / hình ảnh đính kèm) có câu hỏi sử dụng hình vẽ, đồ thị, mạch điện, hình học hay ảnh minh họa thì câu hỏi tương tự TƯƠNG ỨNG BẮT BUỘC phải đặt hasImage: true, mô tả rõ imageDescription và vẽ imageSvg (hoặc mô tả chính xác để tạo/tìm ảnh) KHỚP TUYỆT ĐỐI VỚI SỐ LIỆU / TÊN ĐỈNH MỚI CỦA ĐỀ TƯƠNG TỰ.
+
+Hãy tạo DUY NHẤT 1 MÃ ĐỀ thi tương tự: Mã đề ${targetCode} (phiên bản ${idx + 1}/${count}${
+          count > 1 ? ' — đổi bộ số liệu, tham số, thứ tự phương án A/B/C/D khác biệt rõ rệt với các mã đề khác' : ''
+        }) với toàn bộ câu hỏi rõ ràng, đầy đủ đáp án & thang điểm. Trả về mảng JSON chứa đúng 1 phần tử theo schema.`;
+
+        if (canAttachPdf) {
+          return [
+            { inlineData: { data: originalPdfBase64, mimeType: 'application/pdf' } },
+            { text: singleUserPrompt },
+          ];
+        }
+        if (validOrigImages.length > 0) {
+          return [
+            { text: singleUserPrompt },
+            ...validOrigImages.map((im: any) => ({
+              inlineData: { data: im.base64Data, mimeType: im.mimeType },
+            })),
+          ];
+        }
+        return singleUserPrompt;
+      };
+
+      const settledExams = await Promise.allSettled(
+        examCodes.map(async (targetCode, idx) => {
+          const resp = await callClientGeminiWithFallback(ai, {
+            systemInstruction: systemPrompt,
+            contents: buildSingleCodeContents(targetCode, idx),
+            responseMimeType: 'application/json',
+            responseSchema: perExamSchema,
+            preferredModel: 'gemini-helium',
+            timeoutMs: 65000,
+          });
+          const parsed = safeParseJsonText(resp.text || '[]', []);
+          return Array.isArray(parsed) ? parsed[0] || {} : parsed || {};
+        })
+      );
+
+      const listData = settledExams.map((r) => (r.status === 'fulfilled' ? r.value : null));
+      const firstFulfilled = listData.find((it) => it && typeof it === 'object' && Object.keys(it).length > 0);
+      if (!firstFulfilled) {
+        const firstErr = settledExams.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+        throw firstErr?.reason || new Error('Không thể tạo đề tương tự lúc này. Vui lòng thử lại.');
+      }
 
       // Đảm bảo luôn trả về đúng số lượng mã đề yêu cầu và mỗi đề có đầy đủ câu hỏi rõ ràng
       const finalExams = examCodes.map((targetCode, idx) => {
-        const rawItem = listData[idx] || listData[0] || {};
+        const rawItem = listData[idx] || firstFulfilled;
         const normalizedItem = normalizeAndEnsureSimilarExamQuestions(
           { ...rawItem, examCode: targetCode },
           String(originalExamText),
@@ -1592,11 +1635,17 @@ Hãy tạo đầy đủ ${count} mã đề thi tương tự (${examCodes.join(',
                 responseMimeType: 'application/json',
                 responseSchema: opts.responseSchema,
                 preferredModel: 'gemini-helium',
+                timeoutMs: 25000,
               });
               return safeParseJsonText(r.text || '[]', []);
             },
             async (opts) => {
-              const r = await generateGoogleEducationalImage(ai, opts);
+              const r = await generateGoogleEducationalImage(ai, {
+                ...opts,
+                preferFast: true,
+                timeoutMs: 12000,
+                overallBudgetMs: 20000,
+              });
               return r.ok ? r.dataUrl || null : null;
             }
           );
